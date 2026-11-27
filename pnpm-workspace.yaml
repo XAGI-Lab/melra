@@ -1,4 +1,5 @@
 packages:
   - "apps/*"
   - "evals"
+  - "examples/messaging-verifiers"
   - "packages/*"
