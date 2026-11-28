@@ -3,6 +3,8 @@
 
 import { randomUUID } from "node:crypto";
 import type {
+  ApprovalAuth,
+  ApprovalAuthRecord,
   ApprovalChallenge,
   ApprovalDecision,
   ApprovalDenial,
@@ -42,8 +44,10 @@ import {
   defaultEvidenceFor,
   digestOperation,
   evaluatePolicy,
+  stepUpFor,
   type CapabilityUsageReader,
   type LocalPolicy,
+  type StepUpRule,
   unlistedProbe,
   validateApproval,
 } from "@melra/policy-core";
@@ -289,6 +293,41 @@ const BROWSER_LIST_ACTIONS = [
   ["fields", "fill_form"],
   ["filePaths", "upload"],
 ] as const;
+
+type StepUpCode = "approval_verify_again" | "approval_session_stale";
+/** One press as a step-up rule judges it: how it was made, and when its session last proved a person there. */
+type Press = { via?: ApprovalAuthRecord["via"] | "phrase"; authAt?: string };
+
+/**
+ * What a surface sent, as the kernel takes it. A step-up's time is the
+ * kernel's own clock, whatever was sent. Any other time must parse and not
+ * be ahead of the clock, or it is no time at all, which an age rule reads as
+ * too old: a time in the future never counts as fresh.
+ */
+function pressFrom(auth: ApprovalAuth | undefined, at: number): Press {
+  if (auth === undefined) return {};
+  if (auth.via === "reauth") return { via: "reauth", authAt: new Date(at).toISOString() };
+  const sent = auth.authAt === undefined ? Number.NaN : Date.parse(auth.authAt);
+  return { via: auth.via, ...(Number.isFinite(sent) && sent <= at ? { authAt: new Date(sent).toISOString() } : {}) };
+}
+
+function stepUpPasses(rule: StepUpRule, press: Press, at: number): boolean {
+  if (rule.reauth && press.via !== "reauth") return false;
+  if (rule.maxAuthAgeMs === undefined) return true;
+  const age = press.authAt === undefined ? Number.NaN : at - Date.parse(press.authAt);
+  return age >= 0 && age <= rule.maxAuthAgeMs;
+}
+
+/**
+ * Why no press satisfies the rule now, or `undefined` when one does. Any
+ * passing press counts: rows are only added by presses that passed, so a
+ * later, weaker one never hides a fresher one. No rows at all (an older
+ * MELRA's decision, a planted row) fails closed.
+ */
+function stepUpRefusal(rule: StepUpRule, presses: readonly Press[], at: number): StepUpCode | undefined {
+  if (presses.some((press) => stepUpPasses(rule, press, at))) return undefined;
+  return rule.reauth && !presses.some((press) => press.via === "reauth") ? "approval_verify_again" : "approval_session_stale";
+}
 
 export class TaskController {
   private readonly active = new Map<string, AbortController>();
@@ -717,6 +756,18 @@ export class TaskController {
         }
         if (!this.usable(task, decision)) throw new Error("approval_expired");
         if (this.policyChanged(decision)) throw new Error("approval_policy_changed");
+        // Freshness is judged at the action too, not only at the press. A
+        // wait, like approval_awaiting_operator: a re-verify answers it, so
+        // nothing is recorded. Past the challenge's expiry nobody can answer
+        // it, so the caller is told to plan again instead.
+        const at = Date.now();
+        const rule = stepUpFor(this.policy, rechecked.decision, at);
+        const rows = rule === undefined ? [] : this.authRows(decision);
+        const unverified = rule === undefined ? undefined : stepUpRefusal(rule, rows, at);
+        if (rule?.gate === "enforce" && unverified !== undefined) {
+          throw new Error(Date.parse(task.approval.expiresAt) <= at ? "approval_expired" : unverified);
+        }
+        const counted = rule === undefined ? undefined : (rows.find((row) => stepUpPasses(rule, row, at)) ?? rows[0]);
         // Out of band is this kernel's claim to make, not the row's: a
         // developer-mode kernel cannot vouch that nothing the agent touched
         // wrote it, whatever mode the process that recorded it was in. The
@@ -733,6 +784,16 @@ export class TaskController {
             decision.channel === "out_of_band" && this.policy.mode === "enforced"
               ? "out_of_band"
               : "in_band",
+          ...(rule === undefined
+            ? {}
+            : {
+                ...(counted === undefined ? {} : { via: counted.via }),
+                ...(counted?.authAt === undefined ? {} : { authAt: counted.authAt }),
+                ...(counted === undefined || counted.approver === redactSecrets(decision.approver).value
+                  ? {}
+                  : { verifiedBy: counted.approver }),
+                stepUp: { gate: rule.gate, ...(unverified === undefined ? {} : { wouldRefuse: unverified }) },
+              }),
         };
       } else {
         const approvalResult = validateApproval(task.approval, approval);
@@ -742,6 +803,10 @@ export class TaskController {
             ? await refused(approvalResult.reason)
             : new Error(approvalResult.reason);
         }
+        // An echoed phrase is never a step-up: it proves no person was there.
+        const rule = stepUpFor(this.policy, rechecked.decision, Date.now());
+        const unverified = rule === undefined ? undefined : stepUpRefusal(rule, [{ via: "phrase" }], Date.now());
+        if (rule?.gate === "enforce" && unverified !== undefined) throw await refused(unverified);
         // The phrase is readable by anyone who can read the task, so an echo
         // of it says only that something echoed it.
         task.approvedBy = {
@@ -751,6 +816,12 @@ export class TaskController {
           channel: "in_band",
           approver: "phrase",
           decidedAt: now(),
+          ...(rule === undefined
+            ? {}
+            : {
+                via: "phrase" as const,
+                stepUp: { gate: rule.gate, ...(unverified === undefined ? {} : { wouldRefuse: unverified }) },
+              }),
         };
       }
     }
@@ -1823,9 +1894,22 @@ export class TaskController {
    * insert-once table, and `execute` reads it. `out_of_band` only in enforced
    * mode, where nothing the agent saw could have produced it. The checks and
    * the record are one write; a mismatch is recorded as refused after it.
+   *
+   * `auth` is how the surface took the yes, which the surface sets in code.
+   * It matters only under an `approvalStepUp` rule: a press the rule refuses
+   * is recorded as refused and inserts nothing, so the challenge stays open;
+   * in shadow it is inserted with the code it would have given. A press that
+   * passes on a decision whose rows no longer do is a re-verify: it adds a
+   * row and changes nothing else. A caller that embeds the kernel asserts
+   * `auth` itself; MELRA cannot tell such a caller's claim from a real one.
    */
-  async decide(taskId: string, renderDigest: string, approver: string): Promise<ApprovalDecision> {
-    const decision = await this.store.write(() => {
+  async decide(
+    taskId: string,
+    renderDigest: string,
+    approver: string,
+    auth?: ApprovalAuth,
+  ): Promise<ApprovalDecision> {
+    const outcome = await this.store.write((): ApprovalDecision | { dropped: StepUpCode } | undefined => {
       const { task, renderDigest: current } = this.approvalView(taskId);
       // No phrase means an enforced kernel planned it, and would refuse this
       // in-band decision while the insert-once row kept anyone from correcting it.
@@ -1834,7 +1918,8 @@ export class TaskController {
       }
       if (Date.parse(task.approval!.expiresAt) <= Date.now()) throw new Error("approval_expired");
       if (renderDigest !== current) return undefined;
-      const decidedAt = now();
+      const at = Date.now();
+      const decidedAt = new Date(at).toISOString();
       const decision: ApprovalDecision = {
         approvalId: task.approval!.approvalId,
         taskId,
@@ -1843,17 +1928,89 @@ export class TaskController {
         approver,
         decidedAt,
         // Fixed now, so a TTL raised later does not lengthen this yes.
-        usableUntil: new Date(Date.parse(decidedAt) + approvalTtl(this.policy)).toISOString(),
+        usableUntil: new Date(at + approvalTtl(this.policy)).toISOString(),
         ...(this.policy.digest === undefined ? {} : { policyDigest: this.policy.digest }),
         mode: this.policy.mode,
       };
+      const rule = stepUpFor(this.policy, task.policyDecision, at);
+      if (rule === undefined) {
+        if (!this.store.recordApprovalDecision(decision)) throw new Error("approval_already_decided");
+        return decision;
+      }
+      const press = pressFrom(auth, at);
+      const dropped = stepUpRefusal(rule, [press], at);
+      const existing = this.store.getApprovalDecision(decision.approvalId);
+      if (existing !== undefined) {
+        // A re-verify: the yes stands, its rows fail the rule now, and this
+        // press passes. It adds a row and nothing else: usableUntil and the
+        // challenge's expiry stay as they were. Any other second press keeps
+        // the answer it had.
+        if (
+          dropped === undefined &&
+          existing.renderDigest === current &&
+          stepUpRefusal(rule, this.authRows(existing), at) !== undefined
+        ) {
+          const seq = (existing.auth ?? []).reduce((next, row) => Math.max(next, row.seq + 1), 0);
+          this.recordAuth(existing, seq, approver, press, rule.gate, undefined);
+          return this.store.getApprovalDecision(decision.approvalId)!;
+        }
+        if (dropped !== undefined && rule.gate === "enforce") return { dropped };
+        throw new Error("approval_already_decided");
+      }
+      // Nothing is inserted for a dropped press: the decision is insert-once,
+      // and a row now would block the real yes later.
+      if (dropped !== undefined && rule.gate === "enforce") return { dropped };
       if (!this.store.recordApprovalDecision(decision)) throw new Error("approval_already_decided");
-      return decision;
+      this.recordAuth(decision, 0, approver, press, rule.gate, dropped);
+      return this.store.getApprovalDecision(decision.approvalId)!;
     });
-    if (decision === undefined) {
+    if (outcome === undefined) {
       throw await this.refuse("approval_render_mismatch", { kind: "task", subjectId: taskId, principal: approver });
     }
-    return decision;
+    if ("dropped" in outcome) {
+      throw await this.refuse(outcome.dropped, { kind: "task", subjectId: taskId, principal: approver });
+    }
+    return outcome;
+  }
+
+  /**
+   * Records one press a step-up rule counted. A press with no `via` (a
+   * caller that sent no auth) gets no row: there is nothing to record about
+   * how it was made. The digest is keyed, so a row written without the
+   * payload key counts for nothing (`authRows`).
+   */
+  private recordAuth(
+    decision: ApprovalDecision,
+    seq: number,
+    approver: string,
+    press: Press,
+    gate: StepUpRule["gate"],
+    wouldRefuse: StepUpCode | undefined,
+  ): void {
+    if (press.via === undefined || press.via === "phrase") return;
+    const row: Omit<ApprovalAuthRecord, "authDigest"> = {
+      seq,
+      // Declared by the surface, so stored as a refusal's principal is.
+      approver: redactSecrets(approver).value,
+      via: press.via,
+      ...(press.authAt === undefined ? {} : { authAt: press.authAt }),
+      gate,
+      ...(wouldRefuse === undefined ? {} : { wouldRefuse }),
+      recordedAt: now(),
+    };
+    this.store.recordApprovalAuth(decision.approvalId, { ...row, authDigest: this.authDigest(decision, row) });
+  }
+
+  private authDigest(decision: ApprovalDecision, row: Omit<ApprovalAuthRecord, "authDigest">): string {
+    return this.payloadCipher.digest(
+      { approvalId: decision.approvalId, renderDigest: decision.renderDigest, ...row },
+      "auth",
+    );
+  }
+
+  /** A decision's step-up rows whose keyed digest holds. */
+  private authRows(decision: ApprovalDecision): ApprovalAuthRecord[] {
+    return (decision.auth ?? []).filter(({ authDigest, ...row }) => authDigest === this.authDigest(decision, row));
   }
 
   /**
@@ -1957,6 +2114,11 @@ export class TaskController {
     if (task.approval === undefined) return undefined;
     const decision = this.store.getApprovalDecision(task.approval.approvalId);
     if (decision === undefined || !this.usable(task, decision) || this.policyChanged(decision)) return undefined;
+    // One a step-up rule holds back is no decision yet: the challenge is
+    // still open, and a workflow's approval node waits.
+    const at = Date.now();
+    const rule = stepUpFor(this.policy, task.policyDecision, at);
+    if (rule?.gate === "enforce" && stepUpRefusal(rule, this.authRows(decision), at) !== undefined) return undefined;
     // In enforced mode an in-band row is no decision at all, so a workflow node
     // waits for an operator and is re-planned at expiry instead of failing on
     // every advance.
@@ -2125,6 +2287,7 @@ export class TaskController {
       ...(task.sandbox === undefined ? {} : { sandbox: task.sandbox }),
       policyDecision: {
         outcome: task.policyDecision.outcome,
+        ...(task.policyDecision.code === undefined ? {} : { code: task.policyDecision.code }),
         policyVersion: task.policyDecision.policyVersion,
         ...(task.policyDecision.policyDigest === undefined
           ? {}
@@ -2138,6 +2301,10 @@ export class TaskController {
                 renderDigest: task.approvedBy.renderDigest,
                 approver: task.approvedBy.approver,
                 decidedAt: task.approvedBy.decidedAt,
+                ...(task.approvedBy.via === undefined ? {} : { via: task.approvedBy.via }),
+                ...(task.approvedBy.authAt === undefined ? {} : { authAt: task.approvedBy.authAt }),
+                ...(task.approvedBy.verifiedBy === undefined ? {} : { verifiedBy: task.approvedBy.verifiedBy }),
+                ...(task.approvedBy.stepUp === undefined ? {} : task.approvedBy.stepUp),
               },
             }),
       },
@@ -2269,6 +2436,7 @@ export class TaskController {
       createdAt: now(),
       ...(mode === undefined ? {} : { mode }),
       ...(approvalChannel === undefined ? {} : { approvalChannel }),
+      ...(task.approvedBy?.stepUp === undefined ? {} : { stepUp: task.approvedBy.stepUp }),
     });
     const stored = this.store.saveCertificate(certificate, { ifAbsent: first });
     task.certificateId = stored.certificateId;

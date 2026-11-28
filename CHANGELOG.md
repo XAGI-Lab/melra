@@ -20,6 +20,38 @@ All notable changes are documented here. The format follows
   recovers and the false-success and duplicate-execution rates are 0. CI's
   durable gates job, the release workflow and the maintainer checklist in
   `docs/RELEASES.md` run it.
+- Stable reason codes. Every decision outcome carries a versioned code beside
+  its text: `policyDecision.code` on tasks and receipts, `code` in HTTP error
+  bodies, and the text before the first `:` of a refused call's error, as
+  before. Each code has one class (`allow`, `reask`, `hold`, `refuse`,
+  `dropped`) and is never reused for another meaning. The registry is
+  `REASON_CODES` in `@melra/protocol` (version 1, `REASON_CODES_VERSION`), the
+  table is `docs/REASON_CODES.md`, and `melra_capabilities` reports
+  `reasonCodesVersion`. `pnpm docs:check` checks the registry, the table and
+  the decision sites agree.
+- `approvalStepUp` in the policy file, off unless set. `reauth: true`: a yes
+  counts only when made with a step-up PIN in `melra console`. `maxAuthAgeMs`:
+  a yes counts only while its session is young enough, at the press and again
+  when the task runs. A press that fails is dropped with
+  `approval_verify_again` or `approval_session_stale` and the challenge stays
+  open; an operator answers it with a step-up, which never lengthens the yes.
+  Each counted press is stamped beside the decision in a new append-only,
+  chained `approval_auth` table (migration 11) with a keyed digest, and on the
+  receipt (`via`, `authAt`, `verifiedBy`, `gate`). The CLI cannot step up and
+  knows no session age, so it says to use the console. The rule can only hold
+  a yes back: it never turns a refusal into a run.
+- A shadow gate for that rule: `"gate": "shadow"` with a `shadowUntil` at most
+  90 days ahead blocks nothing and records the code it would have given
+  (`wouldRefuse`) on the step-up row, the receipt and the certificate
+  (`stepUp`). Past `shadowUntil` it enforces with no edit. `melra doctor` warns
+  while it is in shadow. No other check has a shadow switch.
+- `melra console`'s step-up: Verify asks for a 6-digit PIN said only on the
+  console's terminal, bound to that task and tab, good once for 2 minutes; a
+  new one ends the last, and the third wrong PIN closes step-up for the
+  challenge (`step_up_locked`). A normal press carries the time the tab
+  paired. Two evaluation scenarios cover the drop and the shadow record
+  (`pnpm evals`: 57).
+
 ### Changed
 
 - `melra_task_status` and `GET /api/tasks/:id` add `approvalDecision` (channel, approver, decidedAt, usableUntil) to a task still `awaiting_approval` once an approver's yes is recorded and usable; `melra_execute` with no approval then runs it. The task row is unchanged and the render and policy digests are not shown. Before, an operator's `melra approve` left the agent-facing status exactly as it was, so in enforced mode an agent that read status before executing never learned it could run, and the server instructions told it the status would keep showing `awaiting_approval`.

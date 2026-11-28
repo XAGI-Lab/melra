@@ -600,6 +600,28 @@ async function policyWriteCheck(path: string, mode: CliEnvironment["mode"]): Pro
     : { name: "policy-write", status: "pass", detail: `${detail}: expected in developer mode, matters in enforced mode` };
 }
 
+/**
+ * The step-up rule in force. A shadow gate is a warn until it ends: it blocks
+ * nothing, and says when it will.
+ */
+export function stepUpCheck(rule: NonNullable<LocalPolicy["approvalStepUp"]>, at = Date.now()): DoctorCheck {
+  const asks = [
+    ...(rule.reauth === true ? ["a fresh step-up in 'melra console'"] : []),
+    ...(rule.maxAuthAgeMs === undefined ? [] : [`a session at most ${rule.maxAuthAgeMs} ms old`]),
+  ].join(" and ");
+  const until = rule.shadowUntil === undefined ? Number.NaN : Date.parse(rule.shadowUntil);
+  if (rule.gate === "shadow" && at < until) {
+    const days = Math.ceil((until - at) / 86_400_000);
+    return {
+      name: "step-up",
+      status: "warn",
+      detail: `shadow until ${rule.shadowUntil} (${days} day${days === 1 ? "" : "s"} left): approvals that lack ${asks} are recorded, not blocked`,
+      next: `set "gate": "enforce" in approvalStepUp to enforce it now; it enforces by itself after ${rule.shadowUntil}`,
+    };
+  }
+  return { name: "step-up", status: "pass", detail: `enforced: an approval needs ${asks}` };
+}
+
 async function doctor(env: CliEnvironment): Promise<{
   report: DoctorReport;
   failed: boolean;
@@ -774,6 +796,7 @@ async function doctor(env: CliEnvironment): Promise<{
       status: "pass",
       detail: `${path ?? "using safe built-in defaults"} (${loaded.digest})`,
     });
+    if (loaded.approvalStepUp !== undefined) checks.push(stepUpCheck(loaded.approvalStepUp));
     // Enforced mode keeps loopback closed unless the file opens it, so say so
     // when it does: the services this machine runs for itself are behind it.
     if (env.mode === "enforced" && loaded.allowLocalhost === true) {
@@ -1286,7 +1309,7 @@ async function runTask(args: string[], env: CliEnvironment): Promise<number> {
       const approver = approverLabel(env);
       const view = melra.controller.approvalView(task.id);
       if (!(await confirmInTerminal(view))) return 1;
-      await melra.controller.decide(task.id, view.renderDigest, approver);
+      await withStepUpHint(melra.controller.decide(task.id, view.renderDigest, approver, { via: "terminal" }));
       return printRun(await melra.controller.execute(task.id), melra.controller.enforced);
     }
     return printRun(await melra.controller.execute(task.id), melra.controller.enforced);
@@ -1337,6 +1360,18 @@ function resolveTaskId(melra: MelraRuntime, given: string, status?: TaskStatus, 
   if (matching.length > 1) throw new Error(`task_id_ambiguous:${given}`);
   if (matching.length === 0) throw new Error(`task_not_found:${given}`);
   return matching[0]!;
+}
+
+/** A decision refused for want of a step-up, with where one can be made. */
+async function withStepUpHint<T>(decision: Promise<T>): Promise<T> {
+  try {
+    return await decision;
+  } catch (error) {
+    if (error instanceof Error && ["approval_verify_again", "approval_session_stale"].includes(error.message)) {
+      process.stderr.write("this approval needs a step-up; approve it in 'melra console'\n");
+    }
+    throw error;
+  }
 }
 
 /**
@@ -1390,7 +1425,11 @@ async function approveCommand(args: string[], env: CliEnvironment): Promise<numb
     }
     // A pinned digest that is not this contract's is refused by decide
     // (approval_render_mismatch).
-    const decision = await melra.controller.decide(taskId, pinned ?? view.renderDigest, approver);
+    // A typed y proves someone typed it now; a pinned digest, nothing about a
+    // person. Neither is a step-up, and neither knows a session's age.
+    const decision = await withStepUpHint(
+      melra.controller.decide(taskId, pinned ?? view.renderDigest, approver, { via: pinned === undefined ? "terminal" : "pinned" }),
+    );
     if (decision.channel === "in_band") {
       process.stderr.write(
         "Recorded in band: this process is in developer mode. Set \"mode\": \"enforced\" in the policy file (or MELRA_MODE=enforced) for the server and for this command. An enforced server will not run on this decision: a workflow plans the step again once the challenge expires; a single task needs --deny and planning again.\n",

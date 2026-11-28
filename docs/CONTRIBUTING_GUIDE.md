@@ -27,7 +27,7 @@ close your browser first — or run the pieces individually while iterating:
 ```bash
 pnpm --filter @melra/policy-core test          # one package
 pnpm --filter @melra/memory test -t "ranks exact phrases"   # one test
-pnpm evals                                     # 55 policy/execution scenarios
+pnpm evals                                     # 57 policy/execution scenarios
 pnpm e2e                                       # real MCP stdio session
 pnpm conformance                               # black-box level check
 ```
@@ -103,7 +103,7 @@ validated.
 
 ### …change the database
 
-`packages/storage-sqlite/src/index.ts`, in migrations 1–10 today. A schema
+`packages/storage-sqlite/src/index.ts`, in migrations 1–11 today. A schema
 change needs a **new migration**, never an edit to an existing one's
 statements — someone out there has a database that already ran them.
 Migration 7's triggers refuse, with `record_append_only`, any update or
@@ -119,6 +119,17 @@ migration itself, and a test that corrupts such a row drops the trigger first.
 Migration 9 seals each of them into `record_chain` as it is written, so
 removing or rewriting one also breaks the chain `melra audit verify` checks,
 and a new append-only record table belongs in the store's `CHAINED` list.
+
+### …add a decision outcome
+
+A refusal, a hold or a re-ask that callers will see gets a stable code. Add it
+to `REASON_CODES` in `packages/protocol/src/reason-codes.ts`, with its class,
+to the frozen copy in `reason-codes.test.ts`, and to the table in
+[REASON_CODES.md](REASON_CODES.md), and raise `REASON_CODES_VERSION`. Write the
+code first in the error or reason, then `:` and any detail. Never reuse a code
+for a new meaning, and never change a code's class: retire it and add a new
+one. `pnpm docs:check` fails when the registry, the table and the decision
+sites disagree.
 
 ### …touch anything that can carry a secret
 
@@ -151,7 +162,7 @@ skips both is a data leak with a passing test suite.
 
 - [ ] `pnpm check` passes
 - [ ] new behaviour has a test that fails without your change
-- [ ] `pnpm evals` still reports 55/55 (or more, with your new scenario) if you touched policy or execution
+- [ ] `pnpm evals` still reports 57/57 (or more, with your new scenario) if you touched policy or execution
 - [ ] docs updated for any public contract
 - [ ] `CHANGELOG.md` entry under `## [Unreleased]` if a user would notice
 - [ ] commits signed off, and the [CLA](../CLA.md) signed once

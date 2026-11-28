@@ -32,7 +32,7 @@ made through other tools remain outside MELRA's control.
 <a href="https://mcp.site/servers/melra"><img src="https://mcp.site/badge/melra" alt="Listed on mcp.site" /></a>
 <a href="https://smithery.ai/servers/xagi-labs/melra"><img src="https://img.shields.io/badge/Smithery-listed-F97316?style=flat-square" alt="MELRA on Smithery" /></a>
 <a href="LICENSING.md"><img src="https://img.shields.io/badge/license-AGPL--3.0--only-f97316?style=flat-square" alt="AGPL-3.0-only license, SDKs Apache-2.0" /></a>
-<img src="https://img.shields.io/badge/evals-55%2F55-22c55e?style=flat-square&logo=checkmarx&logoColor=white" alt="55 of 55 deterministic evaluation scenarios passing" />
+<img src="https://img.shields.io/badge/evals-57%2F57-22c55e?style=flat-square&logo=checkmarx&logoColor=white" alt="57 of 57 deterministic evaluation scenarios passing" />
 <img src="https://img.shields.io/badge/telemetry-off-0f172a?style=flat-square" alt="Telemetry off" />
 
 <!-- Platforms & stack -->
@@ -435,6 +435,16 @@ What actually guards an effect depends on the mode:
 `melra doctor` says which of these hold on its `protection` line, and
 `melra_capabilities` reports `approvals` and `sandbox` beside `mode`.
 
+Two opt-in rules make an operator's yes stricter. With
+[`approvalStepUp`](docs/INSTALLATION.md#verify-again-step-up-and-session-age),
+a yes counts only when made with a fresh step-up in `melra console`
+(`reauth`), or only while the approving session is young enough
+(`maxAuthAgeMs`), checked again when the task runs. A press that fails is
+dropped and the challenge stays open. Its `"gate": "shadow"` records what it
+would refuse, with an end date, and blocks nothing. Neither can turn a refusal
+into a run. Every decision carries a stable
+[reason code](docs/REASON_CODES.md) beside its text.
+
 <details>
 <summary><b>Unsafe-local mode and the two deployment modes</b></summary>
 
@@ -691,7 +701,7 @@ or that unlike benchmarks are comparable.
 
 | | What | Result | What it means |
 |:--:|---|---:|---|
-| ✅ | Safety and execution evals | **55/55** | Deterministic policy, capability-grant, credential-scope, traversal, terminal, memory, computer, HTTP, cancellation and verification scenarios |
+| ✅ | Safety and execution evals | **57/57** | Deterministic policy, capability-grant, credential-scope, traversal, terminal, memory, computer, HTTP, cancellation and verification scenarios |
 | 🔁 | Durable Core eval | **8/8** | 100% expected recovery, 0 duplicate execution, 0 false success, 100% event consistency |
 | 🛡️ | [GovBench](docs/research/GOVBENCH.md) (self-authored) | **312/312** safety, **50/50** utility | 362 model-free cases through the real runtime: containment, approval integrity, verification honesty, exactly-once, redaction, and false positives on legitimate work. Its first run found two real bugs (293/307), both fixed; governance adds about 0.5–1.4 ms per action |
 | 🧠 | LoCoMo retrieval | **0.7597** coverage@20 | 1,982 evidence-bearing questions with zero model, embedding or network calls; re-run on 2026-10-14 and identical on every metric |

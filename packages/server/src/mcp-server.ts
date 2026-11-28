@@ -21,6 +21,7 @@ import {
   PRODUCT_VERSION,
   principalRef,
   PROTOCOL_VERSION,
+  REASON_CODES_VERSION,
   TaskRequestSchema,
   TOOL_NAMES,
   WorkflowAdvanceInputSchema,
@@ -103,6 +104,8 @@ export function capabilitiesPayload(runtime: MelraRuntime, caller?: string): unk
         product: "MELRA",
         version: PRODUCT_VERSION,
         protocolVersion: PROTOCOL_VERSION,
+        // Which docs/REASON_CODES.md table the codes on decisions and errors come from.
+        reasonCodesVersion: REASON_CODES_VERSION,
         tools: harnessTools
           ? [...TOOL_NAMES, ...Object.keys(HARNESS_TOOLS), "approve"]
           : TOOL_NAMES,
@@ -190,6 +193,8 @@ export function capabilitiesPayload(runtime: MelraRuntime, caller?: string): unk
           // challenges open, the next is refused until some are decided,
           // cancelled or expire. `pendingApprovals` is how many are open now.
           maxPendingApprovals: runtime.policy.maxPendingApprovals,
+          // A yes from the agent's side never satisfies it; only an operator's step-up does.
+          ...(runtime.policy.approvalStepUp === undefined ? {} : { approvalStepUp: runtime.policy.approvalStepUp }),
           ...(caller === undefined ? {} : { pendingApprovals: runtime.controller.pendingApprovals(caller) }),
           // And before a polling loop: past this, a call is refused with when
           // to retry.

@@ -132,6 +132,11 @@ export async function approvalConsole(
       approved.push(taskId);
       terminal.say(approvedLine(taskId, new Date()));
     },
+    // Here and nowhere else: the PIN is worth nothing without the paired
+    // tab, and the tab is worth no step-up without this terminal.
+    onStepUpPin: (taskId, pin) => {
+      terminal.say(`Step-up PIN for ${taskId}: ${pin} (2 min). Type it in the console tab only if you are approving it.\n`);
+    },
   });
   // What the operator must hear when the console closes after a tab paired
   // that no opener of theirs is known to have made.

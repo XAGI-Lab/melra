@@ -58,6 +58,16 @@ fails with `too_many_pending_approvals` and writes nothing, until one is
 approved, denied, cancelled or expires. `melra_capabilities` publishes both
 limits under `policy`, and `pendingApprovals`, the caller's own open count.
 
+Every decision carries a stable code beside its text, from
+[the reason codes](REASON_CODES.md): `policyDecision.code` on a task and its
+receipt, the text before the first `:` of a refused call's error, and `code` in
+an HTTP error body. `melra_capabilities` reports `reasonCodesVersion`, the
+version of that table, and `policy.approvalStepUp` when a
+[step-up rule](INSTALLATION.md#verify-again-step-up-and-session-age) is set.
+Under one, no answer from the agent's side counts: a challenge waits for an
+operator's step-up in `melra console`, and `melra_execute` answers
+`approval_verify_again` or `approval_session_stale` until then.
+
 ## Durable workflows
 
 Node types: `operation`, `approval`, `condition`, `parallel`, `bounded_loop`,
