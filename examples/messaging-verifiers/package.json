@@ -1,0 +1,19 @@
+{
+  "name": "melra-example-messaging-verifiers",
+  "private": true,
+  "license": "Apache-2.0",
+  "type": "module",
+  "description": "A messaging host's send verifiers over an embedded MELRA kernel: at-most-once sends, evidence by message id, uncertain sends reconciled instead of resent.",
+  "scripts": {
+    "start": "tsx src/demo.ts",
+    "test": "vitest run",
+    "typecheck": "tsc -p tsconfig.json"
+  },
+  "dependencies": {
+    "@melra/policy-core": "workspace:*",
+    "@melra/protocol": "workspace:*",
+    "@melra/runtime-core": "workspace:*",
+    "@melra/storage-sqlite": "workspace:*",
+    "@melra/verifier-core": "workspace:*"
+  }
+}

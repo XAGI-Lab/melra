@@ -70,6 +70,15 @@ adapter's own report cannot produce. The evidence item carries
 | `08-governed-api-call` | http | with `GITHUB_TOKEN` exported, a 200 from an allowlisted API, verified against the status; without it, `credential_source_missing:github` and nothing sent |
 | `09-independent-verification` | http | a `POST` confirmed by a separate `GET`, not by its own response |
 
+## Verifiers a host registers itself
+
+[`messaging-verifiers/`](messaging-verifiers/) is code, not a task request: a
+messaging host that embeds the kernel, registers `send_accepted` (the provider's
+message id, not bounced) and `send_landed` (the provider's own record of the
+message), and sends at most once, parking a send it cannot account for and
+reconciling it instead of sending again. `pnpm --dir examples/messaging-verifiers start`
+runs it against a synthetic provider; its tests run with `pnpm test`.
+
 [`workflows/`](workflows/) holds durable workflow definitions, and
 [`frameworks/`](frameworks/) shows how to connect MELRA from agent frameworks
 in code — LangChain/LangGraph, the OpenAI Agents SDK, the Vercel AI SDK, and

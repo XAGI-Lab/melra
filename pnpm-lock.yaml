@@ -96,6 +96,24 @@ importers:
         specifier: workspace:*
         version: link:../packages/verifier-core
 
+  examples/messaging-verifiers:
+    dependencies:
+      '@melra/policy-core':
+        specifier: workspace:*
+        version: link:../../packages/policy-core
+      '@melra/protocol':
+        specifier: workspace:*
+        version: link:../../packages/protocol
+      '@melra/runtime-core':
+        specifier: workspace:*
+        version: link:../../packages/runtime-core
+      '@melra/storage-sqlite':
+        specifier: workspace:*
+        version: link:../../packages/storage-sqlite
+      '@melra/verifier-core':
+        specifier: workspace:*
+        version: link:../../packages/verifier-core
+
   packages/browser-runtime:
     dependencies:
       '@melra/policy-core':
