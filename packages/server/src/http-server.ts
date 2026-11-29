@@ -746,7 +746,8 @@ export async function serveHttp(
   /**
    * What the console needs to say of an awaiting task that no one can approve
    * now: whether a decision row spent its challenge without being usable (in
-   * enforced mode an in-band one, or one past its window), whether it is a
+   * enforced mode an in-band one, or one past its window), or a step-up rule
+   * holds it back until a re-verify (`stepUpHeld`), whether it is a
    * workflow's step, which is never told to deny, and the run naming it, if
    * one does yet, with that run's status, since only some runs can advance,
    * and whether the run names this very task: advancing never takes up an
@@ -763,9 +764,12 @@ export async function serveHttp(
     const run = runs.find((candidate) =>
       Object.values(candidate.nodes).some((node) => node.taskIds.some((id) => keyed.has(id))),
     );
+    // A yes a step-up rule holds back is not spent: a passing press re-verifies it.
+    const held = decision === undefined ? runtime.controller.stepUpHeld(task) : undefined;
     return {
       decision: decision ?? null,
-      unusable: row !== undefined && decision === undefined,
+      unusable: row !== undefined && decision === undefined && held === undefined,
+      ...(held === undefined ? {} : { stepUpHeld: held }),
       step,
       ...(run === undefined
         ? {}
@@ -915,7 +919,8 @@ export async function serveHttp(
 
   /**
    * A press with a step-up PIN. Any use burns the live PIN. A wrong one
-   * against a live PIN counts towards closing step-up for the challenge.
+   * against a live PIN counts towards locking step-up for the challenge in
+   * this console process (the count is in memory; a new console re-pairs).
    */
   function stepUpPress(taskId: string, supplied: unknown, console_: NonNullable<typeof pairing>): ApprovalAuth {
     const tries = console_.wrongPins.get(taskId) ?? 0;

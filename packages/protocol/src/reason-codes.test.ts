@@ -39,7 +39,10 @@ const V1 = {
   capability_usage_exhausted: "refuse",
   approval_expired: "refuse",
   approval_policy_changed: "refuse",
-  step_up_locked: "refuse",
+  judgement_expired: "refuse",
+  evidence_path_outside_workspace: "refuse",
+  evidence_verifier_unavailable: "refuse",
+  workflow_check_unlisted_host: "refuse",
   approval_action_digest_mismatch: "dropped",
   approval_in_band_refused: "dropped",
   approval_render_mismatch: "dropped",
@@ -48,11 +51,14 @@ const V1 = {
   approval_already_decided: "dropped",
   approval_needs_enforced_mode: "dropped",
   step_up_pin_invalid: "dropped",
+  step_up_locked: "dropped",
   approval_task_mismatch: "dropped",
   render_digest_required: "dropped",
   judgement_in_band_refused: "dropped",
   semantic_judge_is_actor: "dropped",
   workflow_input_in_band_refused: "dropped",
+  judgement_already_answered: "dropped",
+  workflow_resume_needs_operator: "dropped",
 } as const;
 
 describe("reason codes", () => {
@@ -73,6 +79,7 @@ describe("reason codes", () => {
     expect(reasonCode("trait_denied:network")).toBe("trait_denied");
     expect(reasonCode("too_many_pending_approvals: 3 tasks this caller planned")).toBe("too_many_pending_approvals");
     expect(reasonCode("capability_not_granted:file.write")).toBe("capability_not_granted");
+    expect(reasonCode("evidence_verifier_unavailable:file_hash")).toBe("evidence_verifier_unavailable");
     expect(reasonCode("reconciliation_settling")).toBeUndefined();
     expect(reasonCode("workflow_lease_held:abc")).toBeUndefined();
     expect(reasonCode("")).toBeUndefined();

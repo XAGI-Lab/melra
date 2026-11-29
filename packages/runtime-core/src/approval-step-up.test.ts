@@ -283,17 +283,21 @@ describe("freshness at action (maxAuthAgeMs)", () => {
     later(61_000);
     await expect(tasks.execute(task.id)).rejects.toThrow("approval_session_stale");
     expect(refusals(store)).toEqual([]);
+    // Held, not spent: what a console reads to offer the re-verify.
+    expect(tasks.stepUpHeld(tasks.status(task.id))).toBe("approval_session_stale");
     // A second press that is no fresher keeps today's answer.
     await expect(tasks.decide(task.id, render, "console:op", { via: "session", authAt: iso(T0) })).rejects.toThrow(
       "approval_session_stale",
     );
     const reverified = await tasks.decide(task.id, render, "console:op", { via: "session", authAt: iso(T0 + 61_000) });
     expect(reverified.auth?.map(({ seq }) => seq)).toEqual([0, 1]);
+    expect(tasks.stepUpHeld(tasks.status(task.id))).toBeUndefined();
     // Rows that pass now: a further press is the old answer.
     await expect(tasks.decide(task.id, render, "console:op", { via: "reauth" })).rejects.toThrow("approval_already_decided");
     expect((await tasks.execute(task.id)).task.status).toBe("verified_success");
     // The other yes, re-verified past its usableUntil, stays expired.
     later(60_000);
+    expect(tasks.stepUpHeld(tasks.status(other.task.id))).toBeUndefined();
     await expect(tasks.decide(other.task.id, other.render, "console:op", { via: "reauth" })).rejects.toThrow("approval_expired");
     await expect(tasks.execute(other.task.id)).rejects.toThrow("approval_expired");
     expect(calls).toEqual(["memory"]);

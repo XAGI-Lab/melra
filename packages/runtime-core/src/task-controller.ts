@@ -2126,6 +2126,21 @@ export class TaskController {
   }
 
   /**
+   * Why an enforced step-up rule holds back a recorded yes now, while its
+   * challenge is still open: a press that passes the rule re-verifies it
+   * (`decide`). `undefined` when nothing holds it, or nothing can answer it.
+   */
+  stepUpHeld(task: TaskRecord): StepUpCode | undefined {
+    const at = Date.now();
+    if (task.approval === undefined || Date.parse(task.approval.expiresAt) <= at) return undefined;
+    const decision = this.store.getApprovalDecision(task.approval.approvalId);
+    if (decision === undefined || !this.usable(task, decision) || this.policyChanged(decision)) return undefined;
+    if (this.policy.mode === "enforced" && decision.channel !== "out_of_band") return undefined;
+    const rule = stepUpFor(this.policy, task.policyDecision, at);
+    return rule?.gate === "enforce" ? stepUpRefusal(rule, this.authRows(decision), at) : undefined;
+  }
+
+  /**
    * Whether the policy or mode in force now is not the one the decision was
    * made under: a yes is given under the rules then in force, and is not
    * carried into others. A decision an older MELRA recorded names neither.

@@ -13,9 +13,15 @@ const REGISTRY = "packages/protocol/src/reason-codes.ts";
 const DOC = "docs/REASON_CODES.md";
 
 // What the console's approval routes answer that is about pairing or the
-// request itself, not about a decision. Kept literal, so adding one is a
-// decision someone makes on purpose.
-const NOT_DECISIONS = new Set(["console_already_paired", "pairing_code_invalid", "unauthorized", "method_not_allowed"]);
+// request itself, and lookups that find nothing, not about a decision. Kept
+// literal, so adding one is a decision someone makes on purpose.
+const NOT_DECISIONS = new Set([
+  "console_already_paired",
+  "pairing_code_invalid",
+  "unauthorized",
+  "method_not_allowed",
+  "judgement_not_found",
+]);
 
 const failures = [];
 const read = (path) => readFile(path, "utf8");
@@ -75,7 +81,7 @@ for (const code of table.keys()) {
 // Where decisions are made, and what each writes.
 const used = new Map();
 const note = (codes, where) => {
-  for (const code of codes) if (!used.has(code)) used.set(code, where);
+  for (const code of codes) if (!used.has(code) && !NOT_DECISIONS.has(code)) used.set(code, where);
 };
 
 const policyPath = "packages/policy-core/src/index.ts";
@@ -96,9 +102,15 @@ note(all(tasks, /\brefused?\("([a-z][a-z0-9_]*)"/g), tasksPath);
 note(all(tasks, /new Error\("(approval_[a-z0-9_]*)"\)/g), tasksPath);
 note(all(body(tasks, /async decide\(/, tasksPath), /new Error\("([a-z][a-z0-9_]*)"\)/g), `${tasksPath} decide`);
 note(all(tasks, /"(approval_verify_again|approval_session_stale)"/g), tasksPath);
+// A verdict's refusals, and the checks a plan or a workflow check is refused on.
+note(all(tasks, /new Error\("((?:judgement|evidence|workflow_check)_[a-z0-9_]*)"\)/g), tasksPath);
+note(all(tasks, /`(evidence_[a-z0-9_]*):/g), tasksPath);
 
 const flowsPath = "packages/runtime-core/src/workflow-controller.ts";
-note(all(await read(flowsPath), /tasks\.refuse\("([a-z][a-z0-9_]*)"/g), flowsPath);
+const flows = await read(flowsPath);
+note(all(flows, /tasks\.refuse\("([a-z][a-z0-9_]*)"/g), flowsPath);
+// An operator-only answer from the agent's side.
+note(all(flows, /new Error\("(workflow_[a-z0-9_]*_(?:operator|in_band_refused))"\)/g), flowsPath);
 
 const httpPath = "packages/server/src/http-server.ts";
 const http = await read(httpPath);

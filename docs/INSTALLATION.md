@@ -1029,7 +1029,8 @@ key, so it cannot run while ignoring the rule.
 A dropped yes leaves the challenge open: an operator answers it again with a
 step-up. When the session is too old at the action, the agent's
 `melra_execute` is refused with `approval_session_stale` and nothing is
-recorded; an operator's new press answers it. A new press never lengthens how
+recorded; an operator's new press answers it. The console shows such a task
+as approved but held, with Verify and Approve. A new press never lengthens how
 long the yes or the challenge lasts. Once the challenge has expired, the answer
 is `approval_expired`: plan again.
 
@@ -2285,8 +2286,10 @@ as `melra approve` refuses it.
 **Verify again.** Under an [`approvalStepUp`](#verify-again-step-up-and-session-age)
 rule the page says so above Approve. Press Verify: the console's terminal shows
 a 6-digit PIN for that task, good once, for 2 minutes. Type it beside Approve,
-then Approve. A wrong PIN is used up; the third wrong one closes step-up for
-that challenge (`step_up_locked`), and the task must be planned again. The PIN
+then Approve. A wrong PIN is used up. After the third wrong one this console
+process takes no more PINs for that task (`step_up_locked`). The challenge stays
+open: a new `melra console`, paired again from its terminal, starts the count
+at zero. The PIN
 appears nowhere else: not in the page, a log, a receipt or an error. A press
 without it is a normal one, which carries the time the tab paired.
 

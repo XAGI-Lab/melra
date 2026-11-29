@@ -337,9 +337,11 @@ that the agent cannot approve. What remains:
 - **The step-up PIN.** It is said on the console's terminal, unlike the pairing
   code, because it is worth nothing alone: it needs the paired session too,
   works for one task, once, for 2 minutes, and goes only to stderr, which the
-  console requires to be a terminal. A new PIN ends the last one. The third
-  wrong PIN for a challenge closes step-up for it (`step_up_locked`), so a held
-  session cannot guess its way through. An agent that can read the screen and
+  console requires to be a terminal. A new PIN ends the last one. After the
+  third wrong PIN for a challenge, this console process takes no more for it
+  (`step_up_locked`), so a held session cannot guess its way through. The count
+  is kept in memory: a new console starts at zero, but it needs a new pairing
+  from its terminal, so each pairing gets 3 guesses at a 6-digit PIN. An agent that can read the screen and
   also holds the session can type the PIN: the confused-deputy residual above.
   An agent that started `melra console` itself, in a pseudo-terminal, holds both
   the session and the terminal: the console is the operator's only if the

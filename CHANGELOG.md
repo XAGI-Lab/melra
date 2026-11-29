@@ -47,9 +47,10 @@ All notable changes are documented here. The format follows
   while it is in shadow. No other check has a shadow switch.
 - `melra console`'s step-up: Verify asks for a 6-digit PIN said only on the
   console's terminal, bound to that task and tab, good once for 2 minutes; a
-  new one ends the last, and the third wrong PIN closes step-up for the
-  challenge (`step_up_locked`). A normal press carries the time the tab
-  paired. Two evaluation scenarios cover the drop and the shadow record
+  new one ends the last, and after the third wrong PIN that console process
+  takes no more for the challenge (`step_up_locked`). A normal press carries
+  the time the tab paired. A yes the rule holds back at the action shows in
+  the console as approved but held (`stepUpHeld`), with Verify and Approve. Two evaluation scenarios cover the drop and the shadow record
   (`pnpm evals`: 57).
 
 ### Changed

@@ -65,8 +65,13 @@ an HTTP error body. `melra_capabilities` reports `reasonCodesVersion`, the
 version of that table, and `policy.approvalStepUp` when a
 [step-up rule](INSTALLATION.md#verify-again-step-up-and-session-age) is set.
 Under one, no answer from the agent's side counts: a challenge waits for an
-operator's step-up in `melra console`, and `melra_execute` answers
-`approval_verify_again` or `approval_session_stale` until then.
+operator's step-up in `melra console`. A press the rule drops records nothing,
+so until a press counts `melra_execute` answers as for any open challenge:
+`approval_awaiting_operator` in enforced mode, and in developer mode
+`approval_required`, or `approval_verify_again` / `approval_session_stale` for
+an echoed phrase. It also answers one of those two when a recorded yes fails
+the rule at the action, such as a session too old by then; the console then
+offers Verify again on the same challenge.
 
 ## Durable workflows
 

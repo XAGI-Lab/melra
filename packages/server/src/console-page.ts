@@ -719,7 +719,9 @@ async function approvalPanel(id, pending) {
     // indented, so it can never stand at the left edge looking like a line
     // MELRA wrote, its Effect line above all.
     el("pre", { class: "screen" }, pending.summary.replace(/\n$/, "").split("\n").map((line) => el("span", { class: "line", text: line }))),
-    pending.stepUp && !pending.decision ? el("p", {}, "This approval needs a step-up. ",
+    pending.stepUp && !pending.decision ? el("p", {}, pending.stepUpHeld
+      ? "This task was approved, but that yes no longer passes the step-up rule (" + human(pending.stepUpHeld) + "). Verify again: press Verify, type the PIN, then Approve. "
+      : "This approval needs a step-up. ",
       el("button", { type: "button", class: "filter", text: "Verify", onclick: verify }), " ", pin) : null,
     pending.decision ? el("p", {}, "Approved by " + pending.decision.approver + " ", when(pending.decision.decidedAt), ".")
       : el("p", {}, buttons[0], " ", buttons[1], " ", reason, " ", note),

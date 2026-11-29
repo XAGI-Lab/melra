@@ -33,7 +33,8 @@ is for people.
 - `melra_capabilities` reports `reasonCodesVersion`, so a reader knows which version of this table it holds.
 - A refusal row holds its code. An operator's no holds a denial reason (below).
 - Errors that are not decision outcomes have no listed code: adapter, recovery, lease and storage errors, such
-  as `reconciliation_settling` or `workflow_lease_held`.
+  as `reconciliation_settling` or `workflow_lease_held`, and lookups that find nothing, such as `task_not_found`
+  or `judgement_not_found`.
 
 ## Codes, version 1
 
@@ -45,8 +46,8 @@ is for people.
 | `network_read_unlisted_host` | reask | Enforced mode: a read that reaches a host the policy does not list. |
 | `read_outside_workspace` | reask | Enforced mode: a read outside the workspace. |
 | `approval_required` | reask | Developer mode: no answer was sent to the challenge. |
-| `approval_verify_again` | reask | The step-up rule needs a fresh re-authentication. The press was not taken. The challenge stays open. |
-| `approval_session_stale` | reask | The approving session is older than the step-up rule allows, or its age is unknown. The press was not taken. The challenge stays open. |
+| `approval_verify_again` | reask | The step-up rule needs a fresh re-authentication. No press that counts yet. The challenge stays open. |
+| `approval_session_stale` | reask | The approving session is older than the step-up rule allows, or its age is unknown. No press that counts yet. The challenge stays open. |
 | `approval_awaiting_operator` | hold | Enforced mode: no operator decision yet. |
 | `too_many_pending_approvals` | hold | The caller has too many open challenges. Plan again later. |
 | `freeform_constraints_not_enforceable` | refuse | The request has free-text constraints. |
@@ -70,7 +71,10 @@ is for people.
 | `capability_usage_exhausted` | refuse | The grant is used up. |
 | `approval_expired` | refuse | The challenge or the decision has expired. Plan again. |
 | `approval_policy_changed` | refuse | The policy or mode changed since the yes. Plan again. |
-| `step_up_locked` | refuse | Three wrong step-up PINs for this challenge. Step-up is closed for it. Plan again. |
+| `judgement_expired` | refuse | The semantic question's `expiresAt` has passed. The task settles closed. |
+| `evidence_path_outside_workspace` | refuse | A workflow check names a file path outside the workspace. Planning is refused. |
+| `evidence_verifier_unavailable` | refuse | A check names a verifier that is not registered. Detail: the verifier. Planning is refused. |
+| `workflow_check_unlisted_host` | refuse | Enforced mode: a workflow check would read from a host that only `"*"` admits. Planning is refused; at an advance the node waits until the policy names the host. |
 | `approval_action_digest_mismatch` | dropped | The answer is for another operation. |
 | `approval_in_band_refused` | dropped | Enforced mode: the agent sent an approval. |
 | `approval_render_mismatch` | dropped | The yes is for another screen than the current one. |
@@ -79,11 +83,14 @@ is for people.
 | `approval_already_decided` | dropped | A second yes to one challenge. |
 | `approval_needs_enforced_mode` | dropped | A developer-mode yes on a challenge an enforced kernel issued. |
 | `step_up_pin_invalid` | dropped | The step-up PIN was wrong, used, expired, or for another task or session. |
+| `step_up_locked` | dropped | Three wrong step-up PINs for this challenge in this console process. This console takes no more PINs for it. The challenge stays open: a new `melra console`, paired again from its terminal, starts the count at zero. |
 | `approval_task_mismatch` | dropped | The console press names another task than its route. |
 | `render_digest_required` | dropped | The console press sent no render digest. |
 | `judgement_in_band_refused` | dropped | Enforced mode: the agent sent a verdict. |
 | `semantic_judge_is_actor` | dropped | The judge is the task's own principal. |
 | `workflow_input_in_band_refused` | dropped | Enforced mode: the agent sent operator-only workflow input. |
+| `judgement_already_answered` | dropped | A second verdict on one semantic question. |
+| `workflow_resume_needs_operator` | dropped | Enforced mode: the agent asked to resume a run an operator halted. |
 
 ## Denial reasons
 

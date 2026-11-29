@@ -49,7 +49,10 @@ export const REASON_CODES = {
   capability_usage_exhausted: "refuse",
   approval_expired: "refuse",
   approval_policy_changed: "refuse",
-  step_up_locked: "refuse",
+  judgement_expired: "refuse",
+  evidence_path_outside_workspace: "refuse",
+  evidence_verifier_unavailable: "refuse",
+  workflow_check_unlisted_host: "refuse",
   approval_action_digest_mismatch: "dropped",
   approval_in_band_refused: "dropped",
   approval_render_mismatch: "dropped",
@@ -58,11 +61,14 @@ export const REASON_CODES = {
   approval_already_decided: "dropped",
   approval_needs_enforced_mode: "dropped",
   step_up_pin_invalid: "dropped",
+  step_up_locked: "dropped",
   approval_task_mismatch: "dropped",
   render_digest_required: "dropped",
   judgement_in_band_refused: "dropped",
   semantic_judge_is_actor: "dropped",
   workflow_input_in_band_refused: "dropped",
+  judgement_already_answered: "dropped",
+  workflow_resume_needs_operator: "dropped",
 } as const satisfies Record<string, ReasonClass>;
 
 export type ReasonCode = keyof typeof REASON_CODES;
