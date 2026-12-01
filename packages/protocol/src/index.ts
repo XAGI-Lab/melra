@@ -2,6 +2,9 @@
 // SPDX-License-Identifier: Apache-2.0
 
 import { z } from "zod";
+import { REASON_CODES, type ReasonCode } from "./reason-codes.js";
+
+export * from "./reason-codes.js";
 
 export const PROTOCOL_VERSION = "2025-11-25";
 export const PRODUCT_VERSION = "0.4.0-alpha.3";
@@ -675,6 +678,12 @@ export const PolicyDecisionSchema = z
     effect: EffectSchema,
     risk: RiskSchema,
     reason: z.string(),
+    code: z
+      .enum(Object.keys(REASON_CODES) as [ReasonCode, ...ReasonCode[]])
+      .optional()
+      .describe(
+        "The stable code reason starts with (the text before its first colon), from docs/REASON_CODES.md. Absent on older decisions.",
+      ),
     policyVersion: z.string(),
     policyDigest: z
       .string()
@@ -890,6 +899,40 @@ export const SandboxPolicySchema = z
   .strict();
 
 const MAX_APPROVAL_TTL_MS = 24 * 60 * 60_000;
+/** How far ahead a shadow step-up rule's end may be, from when the policy loads. */
+export const MAX_SHADOW_DAYS = 90;
+
+/**
+ * A rule that a yes counts only when made with a fresh re-authentication
+ * (`reauth`), or only while the approving session is young enough
+ * (`maxAuthAgeMs`), or both. It can only hold a yes back, never give one.
+ * `gate: "shadow"` records what it would refuse and blocks nothing, until
+ * `shadowUntil`; then it enforces with no edit.
+ */
+export const ApprovalStepUpSchema = z
+  .object({
+    reauth: z.boolean().exactOptional(),
+    maxAuthAgeMs: z.number().int().min(1_000).max(MAX_APPROVAL_TTL_MS).exactOptional(),
+    gate: z.enum(["shadow", "enforce"]).exactOptional(),
+    shadowUntil: z.string().datetime().exactOptional(),
+  })
+  .strict()
+  .superRefine((rule, context) => {
+    if (rule.reauth !== true && rule.maxAuthAgeMs === undefined) {
+      context.addIssue({ code: "custom", message: "policy_step_up_empty" });
+    }
+    if (rule.gate === "shadow") {
+      if (rule.shadowUntil === undefined) {
+        context.addIssue({ code: "custom", message: "policy_step_up_shadow_needs_end", path: ["shadowUntil"] });
+      } else if (Date.parse(rule.shadowUntil) > Date.now() + MAX_SHADOW_DAYS * 86_400_000) {
+        context.addIssue({ code: "custom", message: "policy_step_up_shadow_too_long", path: ["shadowUntil"] });
+      }
+    } else if (rule.shadowUntil !== undefined) {
+      context.addIssue({ code: "custom", message: "policy_step_up_end_without_shadow", path: ["shadowUntil"] });
+    }
+  });
+
+export type ApprovalStepUp = z.infer<typeof ApprovalStepUpSchema>;
 const APPROVAL_TTL_INVALID = `policy_approval_ttl_invalid: must be a whole number of milliseconds from 1 to ${MAX_APPROVAL_TTL_MS} (24 hours)`;
 
 /**
@@ -936,6 +979,7 @@ export const PolicyFileSchema = z
       .exactOptional(),
     unhinged: z.boolean().exactOptional(),
     sandbox: SandboxPolicySchema.exactOptional(),
+    approvalStepUp: ApprovalStepUpSchema.exactOptional(),
     // `deployment_mode_unknown` as the flag and MELRA_MODE give it, but with
     // the file and path, so a typo here is not blamed on the environment.
     mode: z
@@ -1422,6 +1466,52 @@ export interface ApprovalDecision {
   usableUntil?: string;
   policyDigest?: string;
   mode?: "developer" | "enforced";
+  /**
+   * Under an `approvalStepUp` rule: one row per press that counted, the first
+   * with the decision, then one per re-verify. Absent with no rule.
+   */
+  auth?: ApprovalAuthRecord[];
+  /**
+   * On a task's `approvedBy`, under a step-up rule: how the yes that let it
+   * run was made, when that session last proved a person was there, and who
+   * made the step-up when it was not the decision's approver.
+   */
+  via?: ApprovalVia;
+  authAt?: string;
+  verifiedBy?: string;
+  /** On a task's `approvedBy`, under a step-up rule: its gate, and in shadow the code it would have given. */
+  stepUp?: { gate: "shadow" | "enforce"; wouldRefuse?: ReasonCode };
+}
+
+/**
+ * How a yes was made. `reauth`: the console's step-up PIN, just typed.
+ * `session`: the console's paired tab. `terminal`: a y typed at `melra
+ * approve` or `melra run`. `pinned`: `melra approve --yes --render`.
+ * `phrase`: the agent echoed the developer-mode phrase. Each surface sets it
+ * in code; it is never read from a request, a flag or the environment.
+ */
+export type ApprovalVia = "reauth" | "session" | "terminal" | "pinned" | "phrase";
+
+/**
+ * What an operator surface passes with a yes. `authAt` is when the approving
+ * session last proved a person was there; for `reauth` the kernel stamps it.
+ */
+export interface ApprovalAuth {
+  via: Exclude<ApprovalVia, "phrase">;
+  authAt?: string;
+}
+
+/** One press recorded under a step-up rule (`approval_auth`). */
+export interface ApprovalAuthRecord {
+  seq: number;
+  approver: string;
+  via: Exclude<ApprovalVia, "phrase">;
+  authAt?: string;
+  gate: "shadow" | "enforce";
+  /** The code a shadow gate would have given. */
+  wouldRefuse?: ReasonCode;
+  authDigest: string;
+  recordedAt: string;
 }
 
 /** Why an operator said no to a challenge. */

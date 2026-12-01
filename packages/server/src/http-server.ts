@@ -1,7 +1,7 @@
 // Copyright 2026 XAGI Labs Private Limited
 // SPDX-License-Identifier: AGPL-3.0-only
 
-import { randomBytes, randomUUID, timingSafeEqual } from "node:crypto";
+import { randomBytes, randomInt, randomUUID, timingSafeEqual } from "node:crypto";
 import { lstatSync, unlinkSync } from "node:fs";
 import {
   createServer,
@@ -15,8 +15,9 @@ import { isMainThread } from "node:worker_threads";
 import { StreamableHTTPServerTransport } from "@modelcontextprotocol/sdk/server/streamableHttp.js";
 import { isInitializeRequest } from "@modelcontextprotocol/sdk/types.js";
 import type { Transport } from "@modelcontextprotocol/sdk/shared/transport.js";
-import type { DenialInput, Principal, TaskRecord, WorkflowRun } from "@melra/protocol";
-import { callerRef } from "@melra/protocol";
+import type { ApprovalAuth, DenialInput, Principal, TaskRecord, WorkflowRun } from "@melra/protocol";
+import { callerRef, reasonCode } from "@melra/protocol";
+import { stepUpFor } from "@melra/policy-core";
 import type { SqliteStore } from "@melra/storage-sqlite";
 import { capabilitiesPayload, createMcpServer } from "./mcp-server.js";
 import type { MelraRuntime } from "./runtime.js";
@@ -112,7 +113,17 @@ export interface MelraHttpOptions {
   onPaired?: (pairedAt: Date) => void;
   /** With `approver`: called for each task the paired tab approves. */
   onApproved?: (taskId: string) => void;
+  /**
+   * With `approver`: called with each step-up PIN the paired tab asks for.
+   * `melra console` says it on its terminal's stderr, the only place it goes.
+   */
+  onStepUpPin?: (taskId: string, pin: string) => void;
 }
+
+/** How long a step-up PIN can be used, once. */
+const STEP_UP_PIN_MS = 2 * 60_000;
+/** Wrong PINs that close step-up for a challenge: a held session cannot mint and guess its way through. */
+const STEP_UP_TRIES = 3;
 
 export interface MelraHttpServer {
   /**
@@ -386,6 +397,13 @@ export async function serveHttp(
           // Not yet paired, then the paired page's session, then null once
           // that page has left: the code stays spent either way.
           session: undefined as string | null | undefined,
+          // When the page paired, by this process's clock: the age a press
+          // from it carries under a step-up rule. Nothing re-pairs.
+          pairedAt: undefined as Date | undefined,
+          // One live step-up PIN per task, bound to the session that asked.
+          // Held only here, never stored, logged or sent back.
+          pins: new Map<string, { pin: string; session: string; expiresAt: number }>(),
+          wrongPins: new Map<string, number>(),
         };
   // An empty MELRA_HTTP_TOKEN (`MELRA_HTTP_TOKEN=${TOKEN}` with TOKEN unset) is
   // treated as unset, like an empty MELRA_SOCKET, so it gets a random token
@@ -476,7 +494,9 @@ export async function serveHttp(
       // An id that resolves to nothing is a 404, not a malformed request. The
       // controllers signal that the only way they can, by throwing.
       const status = code === undefined ? 500 : code.endsWith("_not_found") ? 404 : 400;
-      if (!response.headersSent) json(response, status, { error: code ?? "internal_error" });
+      // The stable code beside the text, for a decision outcome that has one.
+      const listed = code === undefined ? undefined : reasonCode(code);
+      if (!response.headersSent) json(response, status, { error: code ?? "internal_error", ...(listed === undefined ? {} : { code: listed }) });
       else response.end();
     });
   });
@@ -726,7 +746,8 @@ export async function serveHttp(
   /**
    * What the console needs to say of an awaiting task that no one can approve
    * now: whether a decision row spent its challenge without being usable (in
-   * enforced mode an in-band one, or one past its window), whether it is a
+   * enforced mode an in-band one, or one past its window), or a step-up rule
+   * holds it back until a re-verify (`stepUpHeld`), whether it is a
    * workflow's step, which is never told to deny, and the run naming it, if
    * one does yet, with that run's status, since only some runs can advance,
    * and whether the run names this very task: advancing never takes up an
@@ -743,9 +764,12 @@ export async function serveHttp(
     const run = runs.find((candidate) =>
       Object.values(candidate.nodes).some((node) => node.taskIds.some((id) => keyed.has(id))),
     );
+    // A yes a step-up rule holds back is not spent: a passing press re-verifies it.
+    const held = decision === undefined ? runtime.controller.stepUpHeld(task) : undefined;
     return {
       decision: decision ?? null,
-      unusable: row !== undefined && decision === undefined,
+      unusable: row !== undefined && decision === undefined && held === undefined,
+      ...(held === undefined ? {} : { stepUpHeld: held }),
       step,
       ...(run === undefined
         ? {}
@@ -795,6 +819,7 @@ export async function serveHttp(
       }
       console_.session = randomBytes(32).toString("hex");
       const pairedAt = new Date();
+      console_.pairedAt = pairedAt;
       options.onPaired?.(pairedAt);
       json(response, 200, { session: console_.session, pairedAt: pairedAt.toISOString() });
       return;
@@ -818,7 +843,7 @@ export async function serveHttp(
       json(response, 200, { unpaired: true });
       return;
     }
-    const route = /^\/api\/tasks\/([^/]+)\/(approval|approve|deny)$/.exec(url.pathname);
+    const route = /^\/api\/tasks\/([^/]+)\/(approval|approve|deny|verify)$/.exec(url.pathname);
     if (route?.[1] === undefined) {
       await handleApi(request, response, url);
       return;
@@ -834,6 +859,18 @@ export async function serveHttp(
     // The screen and the digest come from one view, and `decide` refuses any
     // other digest, so a decision covers exactly what the operator was shown.
     const view = runtime.controller.approvalView(taskId);
+    const stepUp = stepUpFor(runtime.policy, view.task.policyDecision, Date.now());
+    if (route[2] === "verify") {
+      // A PIN said on the console's terminal, for this task and this tab,
+      // once, for two minutes. A new one ends the last.
+      if ((console_.wrongPins.get(taskId) ?? 0) >= STEP_UP_TRIES) throw new Error("step_up_locked");
+      const pin = String(randomInt(0, 1_000_000)).padStart(6, "0");
+      const expiresAt = Date.now() + STEP_UP_PIN_MS;
+      console_.pins.set(taskId, { pin, session: console_.session, expiresAt });
+      options.onStepUpPin?.(taskId, pin);
+      json(response, 200, { minted: true, expiresAt: new Date(expiresAt).toISOString() });
+      return;
+    }
     if (read) {
       json(response, 200, {
         taskId,
@@ -848,6 +885,10 @@ export async function serveHttp(
         // the full contract has been opened.
         elided: approvalElisions(view),
         ...approvalState(view.task),
+        // So the page asks for the step-up PIN before Approve.
+        ...(stepUp === undefined
+          ? {}
+          : { stepUp: { reauth: stepUp.reauth, ...(stepUp.maxAuthAgeMs === undefined ? {} : { maxAuthAgeMs: stepUp.maxAuthAgeMs }) } }),
       });
       return;
     }
@@ -859,14 +900,40 @@ export async function serveHttp(
       json(response, 200, { task });
       return;
     }
-    const body = (await readBody(request)) as { taskId?: unknown; renderDigest?: unknown } | undefined;
+    const body = (await readBody(request)) as
+      | { taskId?: unknown; renderDigest?: unknown; stepUpPin?: unknown }
+      | undefined;
     // The page names the task it drew as well as the digest it drew, both
     // taken when it drew them, so nothing that changed since redirects this.
     if (body?.taskId !== taskId) throw new Error("approval_task_mismatch");
     if (typeof body.renderDigest !== "string") throw new Error("render_digest_required");
-    const decision = await runtime.controller.decide(taskId, body.renderDigest, console_.approver);
+    // How the yes was made is this route's to say, never the body's.
+    const auth: ApprovalAuth =
+      body.stepUpPin === undefined
+        ? { via: "session", ...(console_.pairedAt === undefined ? {} : { authAt: console_.pairedAt.toISOString() }) }
+        : stepUpPress(taskId, body.stepUpPin, console_);
+    const decision = await runtime.controller.decide(taskId, body.renderDigest, console_.approver, auth);
     options.onApproved?.(taskId);
     json(response, 200, { decision });
+  }
+
+  /**
+   * A press with a step-up PIN. Any use burns the live PIN. A wrong one
+   * against a live PIN counts towards locking step-up for the challenge in
+   * this console process (the count is in memory; a new console re-pairs).
+   */
+  function stepUpPress(taskId: string, supplied: unknown, console_: NonNullable<typeof pairing>): ApprovalAuth {
+    const tries = console_.wrongPins.get(taskId) ?? 0;
+    if (tries >= STEP_UP_TRIES) throw new Error("step_up_locked");
+    const live = console_.pins.get(taskId);
+    console_.pins.delete(taskId);
+    const current = live !== undefined && Date.now() < live.expiresAt && live.session === console_.session;
+    if (current && typeof supplied === "string" && tokenMatches(live.pin, supplied)) return { via: "reauth" };
+    if (current) {
+      console_.wrongPins.set(taskId, tries + 1);
+      if (tries + 1 >= STEP_UP_TRIES) throw new Error("step_up_locked");
+    }
+    throw new Error("step_up_pin_invalid");
   }
 
   function sendConsole(response: ServerResponse, approvals = false): void {

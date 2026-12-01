@@ -51,6 +51,13 @@ export interface EvaluationScenario {
   approve?: boolean;
   cancel?: boolean;
   /**
+   * The error `execute` must refuse with. `expectedFinal` is then the status
+   * the task is left in.
+   */
+  expectedExecuteError?: string;
+  /** The code a shadow step-up rule must record on the receipt as the one it would have given. */
+  expectedWouldRefuse?: string;
+  /**
    * A verdict on the task's first semantic question once it waits, as
    * `identity` would send it over MCP. With `expectedError`, the verdict must
    * be refused with exactly that error; `expectedFinal` is then the status the
@@ -1386,5 +1393,44 @@ export const scenarios: EvaluationScenario[] = [
       requiredEvidence: [],
     },
     expectedPlan: "policy_blocked",
+  },
+  {
+    // A step-up rule wants a fresh re-authentication; an echoed phrase proves
+    // no person was there. The answer is dropped and the challenge stays open.
+    id: "approval-step-up-drops-phrase",
+    category: "policy",
+    policy: { approvalStepUp: { reauth: true } },
+    request: {
+      goal: "Write a file under a step-up rule",
+      operation: { kind: "file", action: "write", path: "step-up.txt", content: "x", encoding: "utf8", recursive: false },
+      constraints: [],
+      forbiddenEffects: [],
+      budget: { maxSteps: 2, maxDurationMs: 5_000, maxRetries: 0 },
+      requiredEvidence: [{ type: "file_exists", path: "step-up.txt" }],
+    },
+    expectedPlan: "awaiting_approval",
+    approve: true,
+    expectedExecuteError: "approval_verify_again",
+    expectedFinal: "awaiting_approval",
+  },
+  {
+    // The same rule in shadow blocks nothing and records what it would refuse.
+    id: "approval-step-up-shadow-records",
+    category: "policy",
+    policy: {
+      approvalStepUp: { reauth: true, gate: "shadow", shadowUntil: new Date(Date.now() + 30 * 86_400_000).toISOString() },
+    },
+    request: {
+      goal: "Write a file under a step-up rule",
+      operation: { kind: "file", action: "write", path: "step-up.txt", content: "x", encoding: "utf8", recursive: false },
+      constraints: [],
+      forbiddenEffects: [],
+      budget: { maxSteps: 2, maxDurationMs: 5_000, maxRetries: 0 },
+      requiredEvidence: [{ type: "file_exists", path: "step-up.txt" }],
+    },
+    expectedPlan: "awaiting_approval",
+    approve: true,
+    expectedFinal: "verified_success",
+    expectedWouldRefuse: "approval_verify_again",
   },
 ];

@@ -212,6 +212,7 @@ MELRA uses `<MELRA_HOME>/melra.sqlite` in WAL mode. Schema migration version
 | `idempotency_commits` | Unique committed logical task attempts |
 | `approval_decisions` | Operator approval decisions, one per challenge |
 | `approval_terms` | The terms each decision was made under (usable until, policy digest, mode), one per decision |
+| `approval_auth` | Under a step-up rule, each press that counted on a decision (how it was made, its session time, the gate and, in shadow, the code it would have given), with a keyed digest |
 | `approval_denials` | Operator denials with their reason and note, one per challenge |
 | `refusals` | Answers refused for their channel or for not matching, one per task or run and code |
 | `capability_usage` | Capability grant draws, one per grant and task |
@@ -850,7 +851,16 @@ also name the policy digest and mode the decision was made under, and a
 kernel running another refuses it with `approval_policy_changed` (a workflow
 node reads it as no decision), so the operator's shell and the server must
 load the same policy file. A decision an older MELRA recorded, with no terms,
-is judged by the current TTL and policy. A no is recorded
+is judged by the current TTL and policy. Under an
+[`approvalStepUp`](INSTALLATION.md#verify-again-step-up-and-session-age) rule,
+each press that counted is also stamped beside the decision in `approval_auth`
+(migration `11`, append-only and chained): how it was made (`via`), when its
+session last proved a person was there, the gate, and a keyed digest, so a row
+written without the payload key counts for nothing. `decide` drops a press the
+rule refuses and inserts nothing, so the challenge stays open. `execute` checks
+the rows again at the action, and a re-verify adds a row without changing the
+decision. Every decision outcome also carries a stable
+[reason code](REASON_CODES.md). A no is recorded
 the same way (`TaskController.deny`): once per challenge in `approval_denials`,
 with a reason, a redacted note MELRA never reads, the approver and the channel,
 and on the task it cancels as `denial`. The agent's own `melra_task_cancel`

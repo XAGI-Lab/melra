@@ -48,8 +48,8 @@ pnpm install --frozen-lockfile
 pnpm build                  # tsc -p per package; required before tests (see below)
 pnpm typecheck              # builds, then tsc -p tsconfig.test.json per package (src + tests, no emit)
 pnpm check                  # versions:check + docs:check + licenses:check + scripts/release.test.mjs (release scripts and workflow wiring) + typecheck + check-dist (no tests in dist/) + README examples + test + python:check — the CI gate
-pnpm docs:check             # every relative link and #anchor in every *.md resolves; every MELRA_* variable has a row in docs/INSTALLATION.md; CHANGELOG.md is in Keep a Changelog shape, with a non-empty section for package.json's version
-pnpm evals                  # 55 deterministic policy/execution scenarios → evals/results/latest.json
+pnpm docs:check             # every relative link and #anchor in every *.md resolves; every MELRA_* variable has a row in docs/INSTALLATION.md; CHANGELOG.md is in Keep a Changelog shape, with a non-empty section for package.json's version; every reason code is in the registry and docs/REASON_CODES.md
+pnpm evals                  # 57 deterministic policy/execution scenarios → evals/results/latest.json
 pnpm e2e                    # packages/server/test/e2e.test.ts against a live stdio server
 pnpm pack:check              # npm pack --dry-run for the published CLI
 pnpm readme:check           # typecheck every ```ts block in every package README
@@ -228,7 +228,7 @@ Invariants worth knowing before touching this code:
 - Events are append-only and ordered; projections and snapshots are derived. Read state through `status()`/`events()` rather than querying tables directly.
 - Exact workflow definitions and adapter results are sealed with AES-256-GCM (`payload-cipher.ts`) bound to record identity and purpose. Keys come from `MELRA_PAYLOAD_KEY` or a mode-`0600` file (`packages/server/src/payload-key.ts`); permissive key files fail closed.
 
-All of this lives in SQLite migrations 1–10 (`packages/storage-sqlite/src/index.ts`).
+All of this lives in SQLite migrations 1–11 (`packages/storage-sqlite/src/index.ts`); migration 11 adds `approval_auth`, the step-up presses beside a decision, in `CHAINED`.
 Migration 7's triggers make receipts, workflow events, approval decisions, grant draws,
 idempotency commits and `certificate_history` append-only and let a certificate change only
 in place on its own task (`record_append_only`), and migration 8 adds `approval_denials` and
