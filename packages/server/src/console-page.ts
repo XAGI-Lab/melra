@@ -677,7 +677,11 @@ async function approvalPanel(id, pending) {
     if (response === null) { status.textContent = "Not sent: the console has stopped. Run 'melra console' again."; return; }
     const result = await response.json().catch(() => ({}));
     if (!response.ok) for (const button of buttons) button.disabled = button === buttons[0] && !contractSeen;
-    status.textContent = !response.ok ? "Refused: " + (result.error ?? response.status)
+    // A PIN is good for one try, right or wrong.
+    pin.value = "";
+    status.textContent = ["approval_verify_again", "approval_session_stale"].includes(result.code)
+      ? "Verify again: press Verify, then type the PIN the console's terminal shows."
+      : !response.ok ? "Refused: " + (result.error ?? response.status)
       : action === "deny" ? "Denied; the task is cancelled."
       : "Approved, " + human(result.decision.channel) + ". The agent's next call runs it.";
   };
@@ -686,8 +690,17 @@ async function approvalPanel(id, pending) {
     .map((value) => el("option", { value, text: human(value), selected: value === "other" })));
   const note = el("input", { type: "text", maxlength: 1000, placeholder: "Note (optional)", "aria-label": "Note with a deny" });
   const denial = () => ({ reason: reason.value, ...(note.value.trim() === "" ? {} : { note: note.value }) });
+  // Under a step-up rule: a PIN said only on the console's terminal, typed here.
+  const pin = el("input", { type: "text", inputmode: "numeric", maxlength: 6, autocomplete: "off", placeholder: "Step-up PIN", "aria-label": "Step-up PIN" });
+  const verify = async () => {
+    const response = await fetch(path + "verify", { method: "POST", headers: { ...auth.headers, "content-type": "application/json" }, body: "{}" }).catch(() => null);
+    const result = response === null ? {} : await response.json().catch(() => ({}));
+    status.textContent = response?.ok ? "The console's terminal shows a PIN for this task, good for 2 minutes. Type it only if you are approving it."
+      : "Refused: " + (result.error ?? "the console has stopped");
+  };
+  const approval = () => pin.value.trim() === "" ? drawn : { ...drawn, stepUpPin: pin.value.trim() };
   const buttons = pending.decision ? [] : [
-    el("button", { type: "button", class: "filter", text: "Approve", "data-drawn": drawnAt, "aria-disabled": "true", disabled: !contractSeen, onclick: () => answer("approve", drawn) }),
+    el("button", { type: "button", class: "filter", text: "Approve", "data-drawn": drawnAt, "aria-disabled": "true", disabled: !contractSeen, onclick: () => answer("approve", approval()) }),
     el("button", { type: "button", class: "filter", text: "Deny", "data-drawn": drawnAt, "aria-disabled": "true", onclick: () => answer("deny", denial()) }),
   ];
   showSettling();
@@ -706,6 +719,10 @@ async function approvalPanel(id, pending) {
     // indented, so it can never stand at the left edge looking like a line
     // MELRA wrote, its Effect line above all.
     el("pre", { class: "screen" }, pending.summary.replace(/\n$/, "").split("\n").map((line) => el("span", { class: "line", text: line }))),
+    pending.stepUp && !pending.decision ? el("p", {}, pending.stepUpHeld
+      ? "This task was approved, but that yes no longer passes the step-up rule (" + human(pending.stepUpHeld) + "). Verify again: press Verify, type the PIN, then Approve. "
+      : "This approval needs a step-up. ",
+      el("button", { type: "button", class: "filter", text: "Verify", onclick: verify }), " ", pin) : null,
     pending.decision ? el("p", {}, "Approved by " + pending.decision.approver + " ", when(pending.decision.decidedAt), ".")
       : el("p", {}, buttons[0], " ", buttons[1], " ", reason, " ", note),
     status);

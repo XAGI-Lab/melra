@@ -870,7 +870,8 @@ The keys are `version`, `workspaceRoot`, `allowedCommands`, `allowedDomains`,
 and `maxCallsPerMinute` (see [flood limits](#flood-limits)), `maxFileBytes`,
 `memoryRetention`, `deniedTraits`, `capabilities`, `credentials`,
 `circuitBreaker`, `unhinged`, `sandbox` (see
-[per-command sandbox](#per-command-sandbox)) and `mode`; there is no comment
+[per-command sandbox](#per-command-sandbox)), `approvalStepUp` (see
+[verify again](#verify-again-step-up-and-session-age)) and `mode`; there is no comment
 or `$schema` key. `melra doctor` fails its `policy` check with the same message, `melra
 policy test` prints it, and `melra status` and `melra tasks` report it
 (`policyError` in their JSON).
@@ -944,6 +945,9 @@ pins `"approvalTtlMs": 300000`; delete that key to get the mode's default.
 A change to `approvalTtlMs` applies to decisions made after it: one already
 made keeps the window it was given, or a shorter new one.
 
+Each decision, receipt and error carries a stable [reason code](REASON_CODES.md)
+beside its text: `policyDecision.code`, and `code` in an HTTP error body.
+
 A bare name in `allowedCommands` runs the program `PATH` finds there, looked
 up only in `PATH` entries outside the workspace: an entry inside it (a
 project's `node_modules/.bin`, a `bin/` directory), or an empty or relative
@@ -991,6 +995,63 @@ running it:
 echo '{"goal":"install","operation":{"kind":"terminal","action":"run","command":"npm","args":["install","left-pad"]},"requiredEvidence":[{"type":"exit_code","value":0}]}' \
   | melra policy test
 ```
+
+### Verify again: step-up and session age
+
+`approvalStepUp` holds back a yes until it was made with a fresh
+re-authentication, or while the approving session is young enough. It is off
+unless the file sets it. It covers every challenge. It can only keep a
+challenge open; it never answers one, and a policy deny is decided before it.
+
+```json
+{
+  "approvalStepUp": {
+    "reauth": true,
+    "maxAuthAgeMs": 900000
+  }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `reauth` | `false` | A yes counts only when made with the console's step-up PIN. Any other yes is dropped with `approval_verify_again`. |
+| `maxAuthAgeMs` | none | A yes counts only while its session is at most this old, at the press and again when the task runs. Otherwise `approval_session_stale`. From 1000 to 86400000. |
+| `gate` | `"enforce"` | `"shadow"` blocks nothing and records the code it would have given. |
+| `shadowUntil` | none | Needed with `"gate": "shadow"`, at most 90 days ahead. Not allowed otherwise. |
+
+Set at least one of `reauth` and `maxAuthAgeMs`. The file is refused otherwise
+(`policy_step_up_empty`), and so is a shadow gate with no end
+(`policy_step_up_shadow_needs_end`), one more than 90 days ahead
+(`policy_step_up_shadow_too_long`), and an end date with no shadow gate
+(`policy_step_up_end_without_shadow`). An older MELRA refuses a file with this
+key, so it cannot run while ignoring the rule.
+
+A dropped yes leaves the challenge open: an operator answers it again with a
+step-up. When the session is too old at the action, the agent's
+`melra_execute` is refused with `approval_session_stale` and nothing is
+recorded; an operator's new press answers it. The console shows such a task
+as approved but held, with Verify and Approve. A new press never lengthens how
+long the yes or the challenge lasts. Once the challenge has expired, the answer
+is `approval_expired`: plan again.
+
+Only [`melra console`](#approving-in-a-browser) can step up, and only the console
+knows a session's age: the time its tab paired. `melra approve` and `melra run`
+cannot satisfy either key; a press there fails with the code and says to use the
+console. MELRA never learns an OS login time, a password check or a passkey
+result. The [threat model](THREAT_MODEL.md#step-up-and-freshness) lists what each
+surface proves and what it does not.
+
+**Shadow.** `"gate": "shadow"` lets you see what the rule would refuse before it
+does. Each yes runs as it would with no rule. The step-up row, the receipt
+(`policyDecision.approval.gate` and `wouldRefuse`) and the certificate
+(`stepUp`) record the gate and the code. Past `shadowUntil` the rule enforces
+with no edit. Setting `"gate": "enforce"` earlier is an edit, which changes the
+policy digest: decisions made in shadow then read as `approval_policy_changed`
+and are planned again. Shadow is never a default: an enforced rule becomes a
+shadow one only by an edit that also sets an end date. `melra doctor` warns
+while the gate is shadow, naming `shadowUntil` and the days left. Every other
+check (policy deny, the enforced-mode channel rule, digests) has no shadow
+switch.
 
 ### Per-command sandbox
 
@@ -2063,6 +2124,12 @@ server running another policy file or mode refuses it with
 `approval_policy_changed`: run `melra approve` with the same `MELRA_POLICY`
 and `--mode` as the server.
 
+Under an [`approvalStepUp`](#verify-again-step-up-and-session-age) rule,
+`melra approve` and `melra run` cannot approve. A typed y proves someone typed
+it now, not who, and `--yes --render` proves nothing about a person. Neither
+knows a session's age. They fail with `approval_verify_again` or
+`approval_session_stale` and say to approve in `melra console`.
+
 `--yes` asks nothing, so it approves only the contract named by `--render`,
 the `renderDigest` the review printed: a digest that is not the task's
 contract is refused (`approval_render_mismatch`) and nothing is recorded. A
@@ -2215,6 +2282,16 @@ names the approver as `console:` plus [`MELRA_APPROVER`](#local-configuration). 
 `out_of_band`. In developer mode it is `in_band`, the terminal and the page say
 so, and a task with no phrase is refused with `approval_needs_enforced_mode`,
 as `melra approve` refuses it.
+
+**Verify again.** Under an [`approvalStepUp`](#verify-again-step-up-and-session-age)
+rule the page says so above Approve. Press Verify: the console's terminal shows
+a 6-digit PIN for that task, good once, for 2 minutes. Type it beside Approve,
+then Approve. A wrong PIN is used up. After the third wrong one this console
+process takes no more PINs for that task (`step_up_locked`). The challenge stays
+open: a new `melra console`, paired again from its terminal, starts the count
+at zero. The PIN
+appears nowhere else: not in the page, a log, a receipt or an error. A press
+without it is a normal one, which carries the time the tab paired.
 
 `melra console` approves with the same authority as `melra approve`. The
 server your agent connects to has no approval route, and no MELRA operation

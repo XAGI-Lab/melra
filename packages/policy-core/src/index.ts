@@ -30,6 +30,8 @@ import {
   PolicyFileSchema,
   PRODUCT_VERSION,
   principalRef,
+  reasonCode,
+  type ApprovalStepUp,
   terminalArgumentPaths,
 } from "@melra/protocol";
 
@@ -69,6 +71,12 @@ export interface LocalPolicy {
    */
   popups: "allow" | "block";
   mutations: "deny" | "confirm";
+  /**
+   * Holds back a yes that was not made with a fresh re-authentication, or
+   * whose session is too old (`stepUpFor`). Absent: no such rule. It can only
+   * keep a challenge open, never answer one.
+   */
+  approvalStepUp?: ApprovalStepUp;
   /**
    * How long an approval challenge stays open, and a recorded decision usable.
    * Absent, it follows the mode (`approvalTtl`): an operator approving out of
@@ -1342,6 +1350,7 @@ export function evaluatePolicy(
     effect: classified.effect,
     risk,
     reason,
+    ...codeOf(reason),
     policyVersion: policy.version,
     ...(policy.digest === undefined ? {} : { policyDigest: policy.digest }),
     traits: classified.traits,
@@ -1487,6 +1496,38 @@ export function evaluatePolicy(
       ...(policy.mode === "enforced" ? {} : { phrase }),
       expiresAt: new Date(Date.now() + approvalTtl(policy)).toISOString(),
     },
+  };
+}
+
+function codeOf(reason: string): Pick<PolicyDecision, "code"> {
+  const code = reasonCode(reason);
+  return code === undefined ? {} : { code };
+}
+
+/** The step-up rule as it applies to one decision, at one moment. */
+export interface StepUpRule {
+  reauth: boolean;
+  maxAuthAgeMs?: number;
+  gate: "shadow" | "enforce";
+}
+
+/**
+ * The policy's step-up rule for a decision: only a `confirm` has one, and a
+ * shadow gate shadows only before its `shadowUntil`. Past it the rule
+ * enforces, with no edit.
+ */
+export function stepUpFor(
+  policy: Pick<LocalPolicy, "approvalStepUp">,
+  decision: Pick<PolicyDecision, "outcome">,
+  at: number,
+): StepUpRule | undefined {
+  const rule = policy.approvalStepUp;
+  if (rule === undefined || decision.outcome !== "confirm") return undefined;
+  const shadow = rule.gate === "shadow" && rule.shadowUntil !== undefined && at < Date.parse(rule.shadowUntil);
+  return {
+    reauth: rule.reauth === true,
+    ...(rule.maxAuthAgeMs === undefined ? {} : { maxAuthAgeMs: rule.maxAuthAgeMs }),
+    gate: shadow ? "shadow" : "enforce",
   };
 }
 

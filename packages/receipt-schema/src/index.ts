@@ -350,6 +350,8 @@ export interface ActionReceipt {
   sandbox?: string;
   policyDecision: {
     outcome: "allow" | "deny" | "confirm";
+    /** The stable code of the decision's reason (docs/REASON_CODES.md). Absent on older receipts. */
+    code?: string;
     policyVersion: string;
     /**
      * The policy file the effect ran under: `sha256:` and the SHA-256 of its
@@ -364,6 +366,17 @@ export interface ActionReceipt {
       renderDigest: string;
       approver: string;
       decidedAt: string;
+      /**
+       * Under a step-up rule: how the yes that counted was made (`reauth`,
+       * `session`, `terminal`, `pinned`, `phrase`), when its session last
+       * proved a person was there, who made it when not `approver`, the
+       * rule's gate, and in shadow the code it would have given.
+       */
+      via?: string;
+      authAt?: string;
+      verifiedBy?: string;
+      gate?: string;
+      wouldRefuse?: string;
     };
   };
   target: string;
@@ -409,6 +422,11 @@ export interface ExecutionCertificate {
    * nothing was authorised. Covered by `digest`, like every other field.
    */
   approvalChannel?: string;
+  /**
+   * Under a step-up rule: its gate when the task ran, and in shadow the code
+   * it would have given. Absent with no rule. Covered by `digest`.
+   */
+  stepUp?: { gate: string; wouldRefuse?: string };
   digest: string;
 }
 

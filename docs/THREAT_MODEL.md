@@ -220,6 +220,44 @@ and what lets the mutation run, depends on the
 Approvals cannot be reused for a different task or operation. Policy is
 re-evaluated after approval and immediately before execution.
 
+### Step-up and freshness
+
+A policy can set [`approvalStepUp`](INSTALLATION.md#verify-again-step-up-and-session-age).
+It can only hold a yes back. It never answers a challenge, and it never turns a
+policy deny into a run: the deny is decided first.
+
+| | With the rule |
+|---|---|
+| `reauth: true` | A yes counts only when made with the console's step-up PIN. Any other press is dropped with `approval_verify_again`. The challenge stays open. |
+| `maxAuthAgeMs` | A yes counts only while its session is young enough, at the press and again at the action. Otherwise `approval_session_stale`. The challenge stays open. |
+| A decision with no step-up row | An older MELRA's, or a planted one: held, as above, until an operator steps up again. |
+| A step-up row written without the payload key | Ignored: each row carries a keyed digest. |
+| The agent's phrase (developer mode) | Never a step-up. Refused, and recorded as the agent's. |
+| `gate: "shadow"` | Blocks nothing. Records the code it would have given on the step-up row, the receipt and the certificate. Ends at `shadowUntil`, at most 90 days ahead; then it enforces with no edit. |
+| Unsafe-local | No challenge, so no rule runs. |
+
+What MELRA knows about each press, and what it does not. A fact in the last
+column is not verified: the rule acts on what the surface says.
+
+| Surface | `via` | Session time (`authAt`) | What MELRA verifies | Declared limit: what it does not know |
+|---|---|---|---|---|
+| Console, normal press | `session` | when the tab paired, by the console's clock | The tab holds the session this process minted. | Who sits at the tab. That the tab that paired is the operator's (the pairing race). |
+| Console, step-up press | `reauth` | the kernel's clock at the press | The PIN was minted by this process for this task and this session, said only on the console's terminal (stderr), used once, within 2 minutes. | Who sits at the terminal. It proves presence at the console's terminal now. It is not identity, and not an OS login. |
+| `melra approve` / `melra run`, typed y | `terminal` | none | stdin is a terminal and y was typed now. | Who typed it. When the terminal's user logged in. An agent holding a pseudo-terminal can type y. |
+| `melra approve --yes --render` | `pinned` | none | The digest matches. | Anything about a person. |
+| The agent's phrase | `phrase` | none | It matches. | Anything. |
+| A host embedding `TaskController` | what it passes | what it passes | Nothing. Both are asserted by the host. | Everything. |
+
+So only the console can satisfy `reauth`, and only the console gives a session
+time: with `maxAuthAgeMs` set, the CLI cannot approve. A missing time counts as
+too old. A time ahead of the kernel's clock counts as missing. MELRA never
+learns an OS login time, a password check or a passkey result. `maxAuthAgeMs`
+alone does not stop the pairing race: the tab that won it has a fresh pairing
+time. Only `reauth` asks for the console's terminal again. Nothing reads `via`
+or a session time from a request body, a flag or the environment. But any code
+that calls `decide` in-process, as MELRA's OS user, can claim `reauth`; that is
+the same-user residual below.
+
 ### The approval console
 
 `melra console` is an operator path beside `melra approve`, with the same
@@ -296,6 +334,23 @@ that the agent cannot approve. What remains:
   accurately displayed operation can still be approved.
 - **A harness that gives the agent a terminal** breaks enforced mode's premise,
   whatever the console does: that terminal can run `melra approve --yes`.
+- **The step-up PIN.** It is said on the console's terminal, unlike the pairing
+  code, because it is worth nothing alone: it needs the paired session too,
+  works for one task, once, for 2 minutes, and goes only to stderr, which the
+  console requires to be a terminal. A new PIN ends the last one. After the
+  third wrong PIN for a challenge, this console process takes no more for it
+  (`step_up_locked`), so a held session cannot guess its way through. The count
+  is kept in memory: a new console starts at zero, but it needs a new pairing
+  from its terminal, so each pairing gets 3 guesses at a 6-digit PIN. An agent that can read the screen and
+  also holds the session can type the PIN: the confused-deputy residual above.
+  An agent that started `melra console` itself, in a pseudo-terminal, holds both
+  the session and the terminal: the console is the operator's only if the
+  operator started it.
+- **A shadow gate edited by whoever writes the policy file.** They could delete
+  the rule as well, so shadow gives them nothing new. The edit changes the
+  policy digest, so decisions made before it read as `approval_policy_changed`.
+  `melra doctor`, `melra_capabilities` and every receipt under the rule show
+  the gate.
 
 ## Network policy
 

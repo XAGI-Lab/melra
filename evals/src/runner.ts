@@ -97,8 +97,24 @@ async function runScenario(scenario: EvaluationScenario): Promise<EvaluationResu
               phrase: task.approval.phrase!,
             }
           : undefined;
-      const execution = await runtime.controller.execute(task.id, approval);
+      if (scenario.expectedExecuteError !== undefined) {
+        const refused = await runtime.controller.execute(task.id, approval).then(
+          () => "ran",
+          (error: unknown) => (error instanceof Error ? error.message : String(error)),
+        );
+        if (refused !== scenario.expectedExecuteError) {
+          throw new Error(`execute:${refused}; expected:${scenario.expectedExecuteError}`);
+        }
+      }
+      const execution =
+        scenario.expectedExecuteError === undefined
+          ? await runtime.controller.execute(task.id, approval)
+          : { task: runtime.controller.status(task.id), certificate: undefined, receipt: undefined };
       observedFinal = execution.task.status;
+      const wouldRefuse = execution.receipt?.policyDecision.approval?.wouldRefuse;
+      if (wouldRefuse !== scenario.expectedWouldRefuse) {
+        throw new Error(`would_refuse:${wouldRefuse}; expected:${scenario.expectedWouldRefuse}`);
+      }
       evidenceStrengths = execution.certificate?.evidence.map(
         (item) => item.strength ?? "unstamped",
       );

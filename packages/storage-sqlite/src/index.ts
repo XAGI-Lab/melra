@@ -13,6 +13,7 @@ import {
   WorkflowRunSchema,
   WorkflowSnapshotSchema,
   type EncryptedPayload,
+  type ApprovalAuthRecord,
   type ApprovalDecision,
   type ApprovalDenial,
   type Refusal,
@@ -201,6 +202,10 @@ const CHAINED = {
   approval_terms: {
     key: ["approval_id"],
     columns: ["approval_id", "usable_until", "policy_digest", "mode"],
+  },
+  approval_auth: {
+    key: ["approval_id", "seq"],
+    columns: ["approval_id", "seq", "approver", "via", "auth_at", "gate", "would_refuse", "auth_digest", "recorded_at"],
   },
 } as const;
 type ChainedTable = keyof typeof CHAINED;
@@ -696,6 +701,31 @@ export class SqliteStore {
       );
       ${appendOnly("approval_terms")}
       ${keyedOnce("approval_terms", "approval_id = NEW.approval_id", "IGNORE")}
+    `,
+    );
+    // Migration 11: the presses a step-up rule counted on a decision, one row
+    // each, the first with the decision and one per re-verify. Beside the
+    // decision, which stays insert-once, so a fresh step-up can follow an
+    // older yes. Only written under a rule, so an older MELRA writes the
+    // decision as before; under a rule its decision has no row and fails
+    // closed until re-verified.
+    this.applyMigration(
+      11,
+      `
+      CREATE TABLE IF NOT EXISTS approval_auth (
+        approval_id TEXT NOT NULL,
+        seq INTEGER NOT NULL,
+        approver TEXT NOT NULL,
+        via TEXT NOT NULL,
+        auth_at TEXT,
+        gate TEXT NOT NULL,
+        would_refuse TEXT,
+        auth_digest TEXT NOT NULL,
+        recorded_at TEXT NOT NULL,
+        PRIMARY KEY(approval_id, seq)
+      );
+      ${appendOnly("approval_auth")}
+      ${keyedOnce("approval_auth", "approval_id = NEW.approval_id AND seq = NEW.seq", "IGNORE")}
     `,
     );
   }
@@ -1839,12 +1869,57 @@ export class SqliteStore {
     if (row === undefined) return undefined;
     // Only what was recorded: a decision with no terms reads as before.
     const { usableUntil, policyDigest, mode, ...decision } = row;
+    const auth = this.approvalAuth(approvalId);
     return {
       ...decision,
       ...(usableUntil === null ? {} : { usableUntil }),
       ...(policyDigest === null ? {} : { policyDigest }),
       ...(mode === null ? {} : { mode: mode as NonNullable<ApprovalDecision["mode"]> }),
+      ...(auth.length === 0 ? {} : { auth }),
     };
+  }
+
+  /** False when a row under this approval and `seq` was already recorded. */
+  recordApprovalAuth(approvalId: string, auth: ApprovalAuthRecord): boolean {
+    const values = [
+      approvalId,
+      auth.seq,
+      auth.approver,
+      auth.via,
+      auth.authAt ?? null,
+      auth.gate,
+      auth.wouldRefuse ?? null,
+      auth.authDigest,
+      auth.recordedAt,
+    ];
+    return this.sealing("approval_auth", values, (bound) => {
+      const result = this.database
+        .prepare(`
+          INSERT OR IGNORE INTO approval_auth(
+            approval_id, seq, approver, via, auth_at, gate, would_refuse, auth_digest, recorded_at
+          )
+          VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+        `)
+        .run(...bound);
+      return Number(result.changes) === 1;
+    });
+  }
+
+  private approvalAuth(approvalId: string): ApprovalAuthRecord[] {
+    // A home an older MELRA opened last may not have the table yet.
+    if (!this.hasTable("approval_auth")) return [];
+    const rows = this.database
+      .prepare(`
+        SELECT seq, approver, via, auth_at AS authAt, gate, would_refuse AS wouldRefuse,
+          auth_digest AS authDigest, recorded_at AS recordedAt
+        FROM approval_auth WHERE approval_id = ? ORDER BY seq
+      `)
+      .all(approvalId) as unknown as Array<ApprovalAuthRecord & Record<"authAt" | "wouldRefuse", string | null>>;
+    return rows.map(({ authAt, wouldRefuse, ...rest }) => ({
+      ...rest,
+      ...(authAt === null ? {} : { authAt }),
+      ...(wouldRefuse === null ? {} : { wouldRefuse: wouldRefuse as NonNullable<ApprovalAuthRecord["wouldRefuse"]> }),
+    }));
   }
 
   /** False when this challenge already has a denial. */
