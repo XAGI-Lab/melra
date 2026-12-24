@@ -12,7 +12,7 @@ import { promisify } from "node:util";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { TaskRecord, WorkflowRun } from "@melra/protocol";
 import { SqliteStore } from "@melra/storage-sqlite";
-import { taskTarget, tasksCommand } from "../src/activity.js";
+import { otelRecord, taskTarget, tasksCommand } from "../src/activity.js";
 
 const execute = promisify(execFile);
 // The approval case echoes a developer-mode phrase, whatever the shell says.
@@ -688,6 +688,107 @@ describe("melra tasks, status, and watch", { timeout: 60_000 }, () => {
     const code = await exited;
     // Windows has no SIGINT to deliver; kill() there terminates outright.
     if (process.platform !== "win32") expect(code).toBe(130);
+  });
+
+  it("streams every status as OpenTelemetry log records, with no secret in them", async () => {
+    const { root, options, run } = await workspace();
+    await run(systemInfo);
+    const secret = `ghp_${"a1B2".repeat(9)}`;
+    const request = async (name: string, operation: Record<string, unknown>) => {
+      const path = join(root, name);
+      await writeFile(
+        path,
+        JSON.stringify({
+          goal: `Use ${secret}`,
+          operation,
+          requiredEvidence: [{ type: "exit_code", value: 0 }],
+        }),
+      );
+      return path;
+    };
+    const waiting = await request("waiting.json", { kind: "terminal", action: "run", command: "npm", args: ["view", `--token=${secret}`] });
+    const blocked = await request("blocked.json", { kind: "terminal", action: "run", command: "bash", args: ["-c", `echo ${secret}`] });
+    const watcher = spawn(process.execPath, [entry, "watch", "--format", "otel"], {
+      ...options,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+    const exited = new Promise<void>((done) => watcher.once("exit", () => done()));
+    let output = "";
+    watcher.stdout.on("data", (chunk: Buffer) => (output += chunk.toString()));
+    interface LogRecord {
+      Timestamp: string;
+      SeverityText: string;
+      Body: string;
+      Attributes: Record<string, string>;
+    }
+    const records = () => output.split("\n").slice(0, -1).map((line) => JSON.parse(line) as LogRecord);
+    try {
+      await new Promise<void>((ready, failed) => {
+        watcher.stderr.on("data", (chunk: Buffer) => {
+          if (chunk.toString().includes("Watching")) ready();
+        });
+        watcher.once("exit", () => failed(new Error("watch exited early")));
+      });
+      const done = (await run(systemInfo)).task.id;
+      const held = (await run(waiting)).task.id;
+      const denied = (await run(blocked)).task.id;
+      const store = new SqliteStore(join(options.env.MELRA_HOME, "melra.sqlite"));
+      try {
+        store.recordRefusal({ kind: "task", subjectId: held, code: "approval_phrase_mismatch", mode: "developer", refusedAt: new Date().toISOString() });
+      } finally {
+        store.close();
+      }
+      await vi.waitFor(() => expect(output).toContain("approval_phrase_mismatch"), { timeout: 20_000 });
+      const of = (id: string) => records().filter((record) => record.Attributes["melra.task.id"] === id);
+      // Well under a poll apart, and each one still there.
+      expect(of(done).map((record) => record.Attributes["melra.task.status"])).toEqual([
+        "planned",
+        "running",
+        "verifying",
+        "verified_success",
+      ]);
+      expect(of(held)[0]).toMatchObject({
+        SeverityText: "INFO",
+        Body: "task awaiting_approval",
+        Attributes: { "melra.decision.outcome": "confirm", "melra.operation": "terminal.run" },
+      });
+      expect(of(held).at(-1)).toMatchObject({
+        SeverityText: "WARN",
+        Attributes: { "melra.refusal.code": "approval_phrase_mismatch", "melra.mode": "developer" },
+      });
+      expect(of(denied)[0]).toMatchObject({
+        SeverityText: "WARN",
+        Attributes: { "melra.task.status": "policy_blocked", "melra.decision.outcome": "deny" },
+      });
+      for (const record of records()) expect(record.Timestamp).toMatch(/^\d{19}$/);
+      expect(output).toContain("REDACTED");
+      expect(output).not.toContain(secret);
+      expect(output).not.toContain("APPROVE ");
+    } finally {
+      watcher.kill("SIGINT");
+    }
+    await exited;
+    await expect(execute(process.execPath, [entry, "watch", "--format", "syslog"], options)).rejects.toMatchObject({
+      code: 1,
+      stderr: expect.stringContaining("--format takes one value: otel"),
+    });
+  });
+});
+
+describe("OpenTelemetry records", () => {
+  it("says through which channel a task was approved or denied, and leaves its free text out", () => {
+    const event = { type: "task" as const, at: "2026-10-24T00:00:00.000Z", id: "t", status: "cancelled", operation: "file.write", target: "a", effect: "mutate", risk: "medium" };
+    const task = {
+      policyDecision: { outcome: "confirm", policyDigest: "sha256:ab" },
+      error: "private words",
+      denial: { reason: "too_broad", note: "private words", channel: "out_of_band" },
+    } as unknown as TaskRecord;
+    const record = otelRecord(event, task);
+    expect(record).toMatchObject({
+      Timestamp: `${Date.parse(event.at)}000000`,
+      Attributes: { "melra.approval.channel": "out_of_band", "melra.denial.reason": "too_broad", "melra.policy.digest": "sha256:ab" },
+    });
+    expect(JSON.stringify(record)).not.toContain("private words");
   });
 });
 
