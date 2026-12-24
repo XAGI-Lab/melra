@@ -417,44 +417,92 @@ function describe(event: WatchEvent): string {
     .join("  ");
 }
 
+const SEVERITY: Partial<Record<string, "WARN" | "ERROR">> = {
+  policy_blocked: "WARN",
+  partial: "WARN",
+  partially_complete: "WARN",
+  failed: "ERROR",
+  budget_exhausted: "ERROR",
+  recovery_required: "ERROR",
+};
+const SEVERITY_NUMBER = { INFO: 9, WARN: 13, ERROR: 17 };
+
+/**
+ * An event as a record of the OpenTelemetry logs data model, by its own field
+ * names: https://opentelemetry.io/docs/specs/otel/logs/data-model/. Fields are
+ * picked by name, so a new one on a task is not exported until it is added
+ * here, and each comes from the redacted copy the store holds. The free text a
+ * task carries (goal, error, denial note) stays out.
+ */
+export function otelRecord(event: WatchEvent, task?: TaskRecord): Record<string, unknown> {
+  const severity = event.type === "refusal" ? "WARN" : (SEVERITY[event.status] ?? "INFO");
+  const subject = event.type === "refusal" ? event.kind : event.type;
+  const attributes: Record<string, string | undefined> = {
+    [`melra.${subject}.id`]: event.id,
+    ...(event.type === "refusal"
+      ? { "melra.refusal.code": event.code, "melra.mode": event.mode }
+      : { [`melra.${subject}.status`]: event.status, [`melra.${subject}.previous_status`]: event.previous }),
+    ...(event.type === "task"
+      ? {
+          "melra.operation": event.operation,
+          "melra.target": event.target,
+          "melra.effect": event.effect,
+          "melra.risk": event.risk,
+        }
+      : {}),
+    ...(task === undefined
+      ? {}
+      : {
+          "melra.decision.outcome": task.policyDecision.outcome,
+          "melra.decision.code": task.policyDecision.code,
+          "melra.policy.digest": task.policyDecision.policyDigest,
+          "melra.approval.channel": (task.approvedBy ?? task.denial)?.channel,
+          "melra.denial.reason": task.denial?.reason,
+          "melra.mode": task.mode,
+        }),
+  };
+  return {
+    // Nanoseconds, past what a JSON number holds exactly, so a string.
+    Timestamp: `${Date.parse(event.at)}000000`,
+    SeverityText: severity,
+    SeverityNumber: SEVERITY_NUMBER[severity],
+    EventName: event.type === "refusal" ? "melra.refusal" : `melra.${subject}.status`,
+    Body: event.type === "refusal" ? `${subject} answer refused: ${event.code}` : `${subject} ${event.status}`,
+    Resource: { "service.name": "melra", "service.version": PRODUCT_VERSION },
+    // JSON.stringify drops the undefined ones.
+    Attributes: attributes,
+  };
+}
+
 /**
  * Polls rather than subscribes: the writer may be another process (`melra
  * serve`, a `melra run`), and SQLite has no cross-process change feed. Each poll
  * is a short autocommit read on a read-only connection; in WAL mode a reader
  * never blocks a writer, so a watch left open beside a server costs it nothing.
- * Changes are found by diffing the last status seen per id, not by an
- * `updatedAt` high-water mark, because two writes in the same millisecond would
- * share a timestamp and a strict `>` would lose one of them.
+ * Changes come from the store's feed of them, so every status is seen however
+ * many fall between two polls. A home only an older MELRA has opened has no
+ * feed; there the last status seen per id is compared, which sees only the
+ * latest. Not by an `updatedAt` high-water mark, because two writes in the same
+ * millisecond would share a timestamp and a strict `>` would lose one of them.
  */
-export function watchCommand(env: CliEnvironment, options: { json: boolean }): Promise<number> {
-  const human = humanOutput(options.json);
+export function watchCommand(env: CliEnvironment, options: { json: boolean; otel?: boolean }): Promise<number> {
+  const human = options.otel !== true && humanOutput(options.json);
   const seenTasks = new Map<string, string>();
   const seenWorkflows = new Map<string, string>();
   const seenRefusals = new Set<string>();
   let store: SqliteStore | undefined;
   let primed = false;
+  let lastChange = 0;
 
-  const emit = (event: WatchEvent) =>
-    write(human ? describe(event) : printable(JSON.stringify(event), true));
-
-  const poll = () => {
-    // The database appears with the first task; until then there is nothing to read.
-    store ??= openStore(env);
-    if (store === undefined) {
-      primed = true;
-      return;
-    }
-    // ponytail: rereads the newest 500 tasks and every workflow run each second;
-    // add an `updated_at >` query to the store if that ever shows up in a profile.
-    const tasks = store.listTasks(500).reverse();
-    const runs: WorkflowRun[] = store.listWorkflowRuns();
-    for (const task of tasks) {
-      const previous = seenTasks.get(task.id);
-      if (previous === task.status) continue;
-      seenTasks.set(task.id, task.status);
-      // The first read is the baseline: what already happened is `melra tasks`.
-      if (!primed) continue;
-      emit({
+  const emit = (event: WatchEvent, task?: TaskRecord) =>
+    write(
+      human
+        ? describe(event)
+        : printable(JSON.stringify(options.otel === true ? otelRecord(event, task) : event), true),
+    );
+  const emitTask = (task: TaskRecord, previous?: string) =>
+    emit(
+      {
         type: "task",
         at: task.updatedAt,
         id: task.id,
@@ -464,20 +512,52 @@ export function watchCommand(env: CliEnvironment, options: { json: boolean }): P
         target: taskTarget(task),
         effect: task.policyDecision.effect,
         risk: task.policyDecision.risk,
-      });
+      },
+      task,
+    );
+  const emitRun = (run: Pick<WorkflowRun, "id" | "status" | "updatedAt">, previous?: string) =>
+    emit({
+      type: "workflow",
+      at: run.updatedAt,
+      id: run.id,
+      status: run.status,
+      ...(previous === undefined ? {} : { previous }),
+    });
+
+  const pollLatest = (store: SqliteStore) => {
+    // shortcut: rereads the newest 500 tasks and every workflow run each second;
+    // gone once a current MELRA has opened the home and it has a feed.
+    for (const task of store.listTasks(500).reverse()) {
+      const previous = seenTasks.get(task.id);
+      if (previous === task.status) continue;
+      seenTasks.set(task.id, task.status);
+      // The first read is the baseline: what already happened is `melra tasks`.
+      if (primed) emitTask(task, previous);
     }
-    for (const run of runs) {
+    for (const run of store.listWorkflowRuns()) {
       const previous = seenWorkflows.get(run.id);
       if (previous === run.status) continue;
       seenWorkflows.set(run.id, run.status);
-      if (!primed) continue;
-      emit({
-        type: "workflow",
-        at: run.updatedAt,
-        id: run.id,
-        status: run.status,
-        ...(previous === undefined ? {} : { previous }),
-      });
+      if (primed) emitRun(run, previous);
+    }
+  };
+
+  const poll = () => {
+    // The database appears with the first task; until then there is nothing to read.
+    store ??= openStore(env);
+    if (store === undefined) {
+      primed = true;
+      return;
+    }
+    const last = store.lastStatusChange();
+    if (last === undefined) pollLatest(store);
+    else if (!primed) lastChange = last;
+    else {
+      for (const change of store.listStatusChanges(lastChange)) {
+        lastChange = change.sequence;
+        if (change.kind === "task") emitTask(change.task, change.previous);
+        else emitRun(change.run, change.previous);
+      }
     }
     // Kept once per task or run and code, so a key seen is never news again.
     for (const { subjectId, refusedAt, ...refusal } of store.listRefusals(100).reverse()) {
