@@ -6,7 +6,8 @@ build-backend = "hatchling.build"
 name = "melra-browser-bench"
 version = "0.1.0"
 description = "Representative browser-agent benchmarks for MELRA."
-requires-python = ">=3.11,<3.12"
+# 3.11.5 is soupsieve 4's own minimum; below it the resolver keeps a vulnerable 2.x.
+requires-python = ">=3.11.5,<3.12"
 license = { text = "AGPL-3.0-only" }
 dependencies = [
   "melra",
