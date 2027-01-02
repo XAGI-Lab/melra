@@ -21,7 +21,7 @@
     "url": "git+https://github.com/XAGI-Lab/melra.git",
     "directory": "apps/cli"
   },
-  "homepage": "https://github.com/XAGI-Lab/melra#readme",
+  "homepage": "https://xagilab.com/melra/",
   "bugs": "https://github.com/XAGI-Lab/melra/issues",
   "type": "module",
   "engines": {

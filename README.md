@@ -15,6 +15,8 @@ dispatches mutations at most once; uncertain outcomes are parked for reconciliat
 instead of replay. Exactly-once external effects still depend on the provider. Calls
 made through other tools remain outside MELRA's control.
 
+<p align="center"><b>Website:</b> <a href="https://xagilab.com/melra/">xagilab.com/melra</a> · <b>Built by</b> <a href="https://xagilab.com/">XAGI Labs</a> · <a href="https://xagilab.com/research/">Research and measured results</a></p>
+
 <br />
 
 <!-- Build & quality (live) -->
