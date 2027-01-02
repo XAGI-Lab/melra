@@ -1,5 +1,7 @@
 # MELRA CLI
 
+[![Indexed on TensorBlock MCP Index](https://mcp-index.tensorblock.co/v1/servers/github-xagi-lab-melra-62b49341/badge.svg)](https://www.tensorblock.co/mcp/servers/github-xagi-lab-melra-62b49341)
+
 Everything in one command, with nothing installed beforehand, run from the
 project the agent should work in:
 
