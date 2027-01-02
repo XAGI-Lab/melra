@@ -12,7 +12,7 @@
   "pnpm": {
     "overrides": {
       "@hono/node-server": "^2.1.6",
-      "hono": "^4.13.16",
+      "hono": "^4.13.26",
       "fast-uri": "^3.1.9",
       "qs": "^6.16.1",
       "body-parser": "^2.4.0",
@@ -20,7 +20,8 @@
       "proxy-addr": "^2.0.8",
       "source-map-js": "^1.2.2",
       "nanoid": "^3.3.18",
-      "vite": "^7.3.7"
+      "vite": "^7.3.8",
+      "cross-spawn": "^7.1.1"
     }
   },
   "scripts": {
