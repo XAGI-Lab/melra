@@ -31,8 +31,8 @@ importers:
         specifier: 0.28.2
         version: 0.28.2
       playwright-core:
-        specifier: 1.64.1
-        version: 1.64.1
+        specifier: 1.66.1
+        version: 1.66.1
       tsx:
         specifier: 4.23.18
         version: 4.23.18
@@ -124,8 +124,8 @@ importers:
         specifier: workspace:*
         version: link:../protocol
       playwright-core:
-        specifier: 1.64.1
-        version: 1.64.1
+        specifier: 1.66.1
+        version: 1.66.1
 
   packages/computer-runtime:
     dependencies:
@@ -964,8 +964,8 @@ packages:
     resolution: {integrity: sha512-vCc54+qyIfKC5e2UN28AZKElwqjLINgiIV3RKI8pDu93TjaAJoB3QrgMzEBouy8yOKsXVXdAinO1QArJf9x5WA==}
     engines: {node: '>=16.20.0'}
 
-  playwright-core@1.64.1:
-    resolution: {integrity: sha512-BC4s8y6SEVA6Q1rSxZTto8hI1KUI3xXlHGZgvGqP4IqPdI/a6FX9H29IDNz7vKo9l21b6LfYosScPL6M3xxyDQ==}
+  playwright-core@1.66.1:
+    resolution: {integrity: sha512-lP5efAl+gYWinAxY57w9Nmrx84KG5xTxwNkMp+wygEFVXHLLjSIoVqRqW0DgJlLcTdr4qOKjyiyMb3tLHxJBAg==}
     engines: {node: '>=20'}
     hasBin: true
 
@@ -1773,7 +1773,7 @@ snapshots:
 
   pkce-challenge@5.0.2: {}
 
-  playwright-core@1.64.1: {}
+  playwright-core@1.66.1: {}
 
   postcss@8.5.35:
     dependencies:
