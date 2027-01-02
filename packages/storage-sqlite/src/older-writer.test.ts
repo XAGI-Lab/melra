@@ -188,6 +188,31 @@ describe("an older MELRA writing the same home", () => {
     expect(store.taskStatusCounts()).toEqual({ running: 1 });
   });
 
+  it("has each status it moves a task through in the feed, without the approval or result", () => {
+    const path = newHome();
+    const store = open(path);
+    const older = olderMelra(path);
+    expect(store.lastStatusChange()).toBe(0);
+    const approval = { phrase: "APPROVE 0123456789ab" } as NonNullable<TaskRecord["approval"]>;
+    const row = task("awaiting_approval", { approval });
+    older.saveTask(row);
+    older.saveTaskIf({ ...row, status: "running", mode: "developer" }, UNSTARTED);
+    // A save that keeps the status is no change.
+    older.saveTask({ ...row, status: "running", mode: "developer", attempts: 1 });
+    store.saveTask({ ...row, status: "failed", mode: "developer", result: { out: "x" } });
+    const changes = store.listStatusChanges(0);
+    expect(changes.map((change) => [change.previous, change.kind === "task" && change.task.status])).toEqual([
+      [undefined, "awaiting_approval"],
+      ["awaiting_approval", "running"],
+      ["running", "failed"],
+    ]);
+    // Each is the task as it was then, not as it is now.
+    expect(changes[0]).toMatchObject({ kind: "task", task: { id: row.id, request: row.request } });
+    expect(changes[0]).not.toHaveProperty("task.mode");
+    expect(JSON.stringify(changes)).not.toMatch(/APPROVE|"result"/);
+    expect(store.listStatusChanges(store.lastStatusChange()!)).toEqual([]);
+  });
+
   it("keeps a task it started from being started again here", () => {
     const path = newHome();
     const store = open(path);

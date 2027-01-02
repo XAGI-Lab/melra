@@ -53,8 +53,18 @@ All notable changes are documented here. The format follows
   the console as approved but held (`stepUpHeld`), with Verify and Approve. Two evaluation scenarios cover the drop and the shadow record
   (`pnpm evals`: 57).
 
+- `melra watch --format otel` prints each task and workflow status change and
+  each refused answer as an OpenTelemetry logs-data-model record, one JSON
+  object per line, for a SIEM or log collector: the decision and its code, the
+  approval channel, the mode, the policy digest and the refusal code. It is read
+  from the stored, redacted copy, needs no SDK, and sends nothing itself (#426).
+
 ### Changed
 
+- `melra watch` reports every status a task or workflow run enters. Before, it
+  compared the latest status once a second, so changes in between were lost.
+  Triggers record each change in a new `status_changes` table (migration 12), so
+  one made by an older MELRA sharing the data directory is seen too (#426).
 - `melra_task_status` and `GET /api/tasks/:id` add `approvalDecision` (channel, approver, decidedAt, usableUntil) to a task still `awaiting_approval` once an approver's yes is recorded and usable; `melra_execute` with no approval then runs it. The task row is unchanged and the render and policy digests are not shown. Before, an operator's `melra approve` left the agent-facing status exactly as it was, so in enforced mode an agent that read status before executing never learned it could run, and the server instructions told it the status would keep showing `awaiting_approval`.
 - When the approval summary cuts a value (160 characters) or leaves out list entries, `melra console` names the shortened fields and keeps Approve off until the full contract is opened, and the terminal prompt (`melra approve`, `melra run`) names them and asks a second y/N. The console's pending-approval payload carries them as `elided`, and `approvalElisions()` is exported beside `approvalSummary()`. Before, two contracts differing only past the shown prefix had identical summaries beside a live Approve.
 - `melra approve --yes` approves only with `--render <digest>`, the `renderDigest` of the contract the caller reviewed (`melra approve <id> --json` prints it). A bare `--yes` records nothing, prints the contract and the digest to pin, and exits 3; a digest that is not the task's contract is refused with `approval_render_mismatch`. `melra approve` takes a full task id or a prefix of at least eight characters (`task_id_too_short`). Before, `--yes` bound whatever contract the command read at that moment, so a prefix pasted from an agent's message, down to one character, approved a task nobody had seen.

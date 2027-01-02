@@ -164,6 +164,24 @@ function keyedOnce(table: string, key: string, raise: string): string {
       BEGIN SELECT RAISE(${raise}); END;`;
 }
 
+/** Adds a `status_changes` row for each new row of `table` and each change of its status (migration 12). */
+function statusFeed(kind: "task" | "workflow", table: string, data: string): string {
+  const insert = (previous: string) =>
+    `INSERT INTO status_changes(kind, subject_id, previous, data) VALUES ('${kind}', NEW.id, ${previous}, ${data});`;
+  return `
+      CREATE TRIGGER IF NOT EXISTS ${table}_status_created AFTER INSERT ON ${table}
+      BEGIN ${insert("NULL")} END;
+      CREATE TRIGGER IF NOT EXISTS ${table}_status_changed AFTER UPDATE ON ${table}
+        WHEN json_extract(NEW.data, '$.status') IS NOT json_extract(OLD.data, '$.status')
+      BEGIN ${insert("json_extract(OLD.data, '$.status')")} END;`;
+}
+
+/** One status a task or run entered. `task` is the task as it was then, less its result and approval. */
+export type StatusChange = { sequence: number; previous?: string } & (
+  | { kind: "task"; task: TaskRecord }
+  | { kind: "workflow"; run: Pick<WorkflowRun, "id" | "status" | "updatedAt"> }
+);
+
 /**
  * The records the chain covers (migration 9): every one migrations 7 and 8
  * made append-only, with the key it is found under and the columns its digest
@@ -726,6 +744,30 @@ export class SqliteStore {
       );
       ${appendOnly("approval_auth")}
       ${keyedOnce("approval_auth", "approval_id = NEW.approval_id AND seq = NEW.seq", "IGNORE")}
+    `,
+    );
+    // Migration 12: a row per status change of a task or run, so `melra watch`
+    // sees each one and not only the last before it polled. Triggers write it,
+    // so an older MELRA sharing the home feeds it too. It is a feed, not a
+    // record: the receipts and events are the evidence, so it is not chained.
+    // A task's row is what the task said then, without the request (read from
+    // the task), the result, or the approval and its phrase.
+    this.applyMigration(
+      12,
+      `
+      CREATE TABLE IF NOT EXISTS status_changes (
+        sequence INTEGER PRIMARY KEY AUTOINCREMENT,
+        kind TEXT NOT NULL,
+        subject_id TEXT NOT NULL,
+        previous TEXT,
+        data TEXT NOT NULL
+      );
+      ${statusFeed("task", "tasks", "json_remove(NEW.data, '$.request', '$.result', '$.approval', '$.kernelChecks')")}
+      ${statusFeed(
+        "workflow",
+        "workflow_runs",
+        "json_object('id', NEW.id, 'status', json_extract(NEW.data, '$.status'), 'updatedAt', NEW.updated_at)",
+      )}
     `,
     );
   }
@@ -2005,6 +2047,34 @@ export class SqliteStore {
   refusalCount(): number {
     if (!this.recordsRefusals()) return 0;
     return Number((this.database.prepare("SELECT COUNT(*) AS count FROM refusals").get() as { count: number }).count);
+  }
+
+  /**
+   * The last status change recorded, 0 before the first, or undefined in a
+   * home only an older MELRA has opened, which keeps no feed of them.
+   */
+  lastStatusChange(): number | undefined {
+    if (!this.hasTable("status_changes")) return undefined;
+    return (this.database.prepare("SELECT COALESCE(MAX(sequence), 0) AS last FROM status_changes").get() as { last: number }).last;
+  }
+
+  /** Every status change after `sequence`, oldest first. */
+  listStatusChanges(sequence: number): StatusChange[] {
+    const rows = this.database
+      .prepare(`
+        SELECT c.sequence, c.kind, c.previous, c.data, json_extract(t.data, '$.request') AS request
+        FROM status_changes c LEFT JOIN tasks t ON c.kind = 'task' AND t.id = c.subject_id
+        WHERE c.sequence > ? AND (c.kind = 'workflow' OR t.id IS NOT NULL)
+        ORDER BY c.sequence
+      `)
+      .all(sequence) as unknown as Array<{ sequence: number; kind: string; previous: string | null; data: string; request: string }>;
+    return rows.map(({ sequence, kind, previous, data, request }) => ({
+      sequence,
+      ...(previous === null ? {} : { previous }),
+      ...(kind === "task"
+        ? { kind, task: { ...JSON.parse(data), request: JSON.parse(request) } as TaskRecord }
+        : { kind: "workflow" as const, run: JSON.parse(data) as Pick<WorkflowRun, "id" | "status" | "updatedAt"> }),
+    }));
   }
 
   /**

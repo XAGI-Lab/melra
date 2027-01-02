@@ -1742,6 +1742,7 @@ server running:
 melra tasks                         # recent tasks, most recently active first
 melra tasks --status awaiting_approval --limit 50
 melra watch                         # a line per new task or status change; Ctrl-C stops
+melra watch --format otel           # the same changes as OpenTelemetry log records
 melra status                        # version, mode, paths, counts, server reachability
 ```
 
@@ -1773,6 +1774,38 @@ together.
 Piped, or with `--json`, `tasks` and `status` print JSON (the task records are
 the ones `/api/tasks` returns) and `watch` prints one JSON event per line.
 Colour follows [`NO_COLOR`](https://no-color.org).
+
+`watch` reports every status a task or workflow run enters, however fast they
+follow each other. The exception is a data directory that no MELRA with this
+feature has opened for writing yet: there it sees only the latest status at each
+one-second look.
+
+### Send activity to a SIEM or log collector
+
+`melra watch --format otel` prints each change as one JSON object per line, using
+the field names of the
+[OpenTelemetry logs data model](https://opentelemetry.io/docs/specs/otel/logs/data-model/):
+
+```json
+{"Timestamp":"1792828800000000000","SeverityText":"WARN","SeverityNumber":13,"EventName":"melra.task.status","Body":"task policy_blocked","Resource":{"service.name":"melra","service.version":"0.4.0-alpha.3"},"Attributes":{"melra.task.id":"ca4aec7a-0000-4000-8000-000000000000","melra.task.status":"policy_blocked","melra.operation":"terminal.run","melra.target":"bash -c ls","melra.effect":"mutate","melra.risk":"critical","melra.decision.outcome":"deny","melra.decision.code":"command_not_allowlisted","melra.policy.digest":"default:0.4.0-alpha.3"}}
+```
+
+- `EventName` is `melra.task.status`, `melra.workflow.status` or `melra.refusal`.
+- `Timestamp` is nanoseconds since the Unix epoch, as a string.
+- `SeverityText` is `ERROR` for `failed`, `budget_exhausted` and
+  `recovery_required`, `WARN` for `policy_blocked`, `partial`,
+  `partially_complete` and refusals, and `INFO` otherwise.
+- `melra.approval.channel` appears once an approval or denial has decided the
+  task, `melra.denial.reason` on a denial, `melra.mode` once the task has run and
+  on refusals, and `melra.refusal.code` on refusals. An attribute with no value
+  is left out.
+
+MELRA sends nothing itself: redirect the output to a file or pipe it to your
+collector's log input. This is the data model as plain JSON, not the OTLP wire
+format, so have the collector read it as JSON lines and map the fields (the
+OpenTelemetry Collector's `filelog` receiver does), not through its OTLP
+endpoint. `watch` reports what happens while it runs, so changes made while it
+is stopped are not replayed.
 
 They also show the answers MELRA refused: an approval or verdict sent from the
 agent's side where only an operator gives one (`approval_in_band_refused`,

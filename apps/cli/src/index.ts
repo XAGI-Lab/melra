@@ -1663,7 +1663,7 @@ Usage:
   melra console
   melra inspect <task-id>
   melra tasks [--limit <n>] [--status <status>] [--json]
-  melra watch [--json]
+  melra watch [--json | --format otel]
   melra status [--json]
   melra audit verify [--head <sequence>:<link>] [--json]
   melra audit head [--json]
@@ -1828,6 +1828,8 @@ Flags:
   --json           For tasks, watch, status, audit, and probe: JSON (NDJSON for
                    watch) even in a terminal. Output that is not a terminal is
                    JSON anyway.
+  --format otel    For 'watch': each change as an OpenTelemetry log record, one
+                   JSON object per line, for a log collector. Nothing is sent.
   --limit <n>      How many recent tasks 'tasks' lists (default: 20, max 500).
   --status <s>     Only tasks in this status, e.g. awaiting_approval.
 
@@ -2182,9 +2184,11 @@ async function main(): Promise<void> {
       return;
     }
     case "watch": {
-      rejectUnknownFlags(args, ["--json"]);
+      rejectUnknownFlags(args, ["--json", "--format"]);
+      const otel = args.includes("--format");
+      if (otel && argument("--format", args) !== "otel") throw new Error("--format takes one value: otel");
       const { watchCommand } = await import("./activity.js");
-      process.exitCode = await watchCommand(env, { json: args.includes("--json") });
+      process.exitCode = await watchCommand(env, { json: args.includes("--json"), otel });
       return;
     }
     case "status": {

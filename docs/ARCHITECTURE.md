@@ -216,6 +216,7 @@ MELRA uses `<MELRA_HOME>/melra.sqlite` in WAL mode. Schema migration version
 | `approval_denials` | Operator denials with their reason and note, one per challenge |
 | `refusals` | Answers refused for their channel or for not matching, one per task or run and code |
 | `capability_usage` | Capability grant draws, one per grant and task |
+| `status_changes` | Each status a task or run entered, for `melra watch`; written by triggers, a feed rather than evidence, so not chained |
 | `record_chain` | One link per sealed record, in order: the record, its digest and the link |
 
 Migration `7` makes the records an effect leaves append-only, with triggers
