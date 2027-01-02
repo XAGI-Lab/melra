@@ -5,11 +5,13 @@ name: CLA
 # pull request's commit authors against the recorded signatures, and records a
 # new one when its author posts the sign comment.
 #
-# pull_request_target, so that it can comment on and record a signature for a
-# pull request from a fork. That trigger runs with this repository's token,
-# which is why the job never checks out or runs anything from the pull
-# request: it runs one pinned action that reads the pull request through the
-# API.
+# GitHub blocks pull_request_target on public repositories by default, so the
+# two halves are separate jobs. `check` runs on pull_request, where a fork's
+# token is read-only, and only reads the recorded signatures. `sign` runs on
+# the comment, from main's copy of this file, with the write access a
+# signature needs; it never checks out or runs anything from the pull request.
+# A pull request can edit its own copy of `check`, so one that touches this
+# file needs its authors looked up by hand.
 #
 # path-to-document follows main, but a signature is to CLA.md's text as it
 # stood (it has a version line); CONTRIBUTING.md says how a new version is
@@ -22,8 +24,8 @@ name: CLA
 # Only pull requests from forks are checked: a branch in this repository can
 # only be pushed by a maintainer, who is covered already.
 
-on: # zizmor: ignore[dangerous-triggers] -- needs no code from the pull request (above)
-  pull_request_target:
+on:
+  pull_request:
     types: [opened, synchronize, reopened]
   issue_comment:
     types: [created]
@@ -31,15 +33,44 @@ on: # zizmor: ignore[dangerous-triggers] -- needs no code from the pull request 
 permissions: {}
 
 jobs:
-  cla:
+  check:
+    if: >-
+      github.event_name == 'pull_request' &&
+      github.event.pull_request.head.repo.full_name != github.repository
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read # the signatures on the cla-signatures branch
+      pull-requests: read # the pull request's commits
+    steps:
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.pull_request.number }}
+          MAINTAINERS: '["dhe-eraj-s", "bhavana-sanal"]'
+        run: |
+          set -o pipefail # a failed read must not pass as "nobody unsigned"
+          signed="$(gh api "repos/$GITHUB_REPOSITORY/contents/signatures/cla.json?ref=cla-signatures" \
+            -H 'Accept: application/vnd.github.raw' --jq '[.signedContributors[].id]')"
+          # A commit whose email no GitHub account has counts as unsigned.
+          unsigned="$(gh api --paginate "repos/$GITHUB_REPOSITORY/pulls/$PR/commits" --jq '.[]' |
+            jq -rs --argjson signed "$signed" --argjson maintainers "$MAINTAINERS" '
+              [.[] | {id: .author.id, name: (.author.login // .commit.author.name)}
+                | select((.id == null or (.id | IN($signed[]) | not))
+                    and (.id == null or (.name | IN($maintainers[]) | not)))
+                | .name] | unique | join(", ") | gsub("[\r\n]"; " ")')"
+          if [ -n "$unsigned" ]; then
+            echo "::error title=CLA not signed::Not signed yet: $unsigned. Read CLA.md, then comment on the pull request with exactly: I have read the CLA Document and I hereby sign the CLA"
+            exit 1
+          fi
+          echo "Every commit author has signed the CLA."
+
+  sign:
     # A comment on an issue, or any other comment on a pull request, needs no
     # run. Expression == ignores case, as the action does.
     if: >-
-      (github.event_name == 'pull_request_target' &&
-        github.event.pull_request.head.repo.full_name != github.repository) ||
-      (github.event.issue.pull_request &&
-        (github.event.comment.body == 'recheck' ||
-          github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA'))
+      github.event_name == 'issue_comment' &&
+      github.event.issue.pull_request &&
+      (github.event.comment.body == 'recheck' ||
+        github.event.comment.body == 'I have read the CLA Document and I hereby sign the CLA')
     runs-on: ubuntu-latest
     permissions:
       actions: write # re-run the failed check once everyone has signed
@@ -60,3 +91,14 @@ jobs:
           # The signatures file is the record, so pull requests are not
           # locked once they close.
           lock-pullrequest-aftermerge: false
+      # The action looks only for pull_request_target runs to run again.
+      - env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ github.event.issue.number }}
+        run: |
+          sha="$(gh api "repos/$GITHUB_REPOSITORY/pulls/$PR" --jq .head.sha)"
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/cla.yml/runs?event=pull_request&head_sha=$sha&per_page=1" \
+            --jq '.workflow_runs[0] | select(.conclusion == "failure") | .id')"
+          if [ -n "$run" ]; then
+            gh api -X POST "repos/$GITHUB_REPOSITORY/actions/runs/$run/rerun-failed-jobs"
+          fi

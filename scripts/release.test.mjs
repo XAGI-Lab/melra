@@ -407,12 +407,19 @@ test("licenses:check holds headers, manifests and LICENSE files to the path, and
   assert.equal(file("packages/core/src/twice.ts"), twice);
 });
 
-test("the CLA check runs no code from the pull request it is triggered for", () => {
-  // pull_request_target runs with this repository's token, so a checkout or a
-  // run step here would hand that token to whoever opened the pull request.
+test("the CLA workflow gives no write token to a pull request and runs none of its code", () => {
   const cla = read(".github/workflows/cla.yml");
-  assert.match(cla, /^ {2}pull_request_target:$/m);
-  assert.doesNotMatch(cla, /actions\/checkout|^\s*(- )?run:/m);
+  // GitHub blocks pull_request_target on public repositories, and the check then never starts.
+  assert.doesNotMatch(cla, /^ {2}pull_request_target:/m);
+  assert.doesNotMatch(cla, /actions\/checkout/);
+  const [check, sign] = cla.slice(cla.indexOf("\n  check:\n")).split("\n  sign:\n");
+  assert.match(check, /github\.event_name == 'pull_request' &&/);
+  assert.doesNotMatch(check, /: write\b/);
+  // A pipe hides a failed read from `bash -e`, and no commits read is nobody unsigned.
+  assert.match(check, /^ {10}set -o pipefail/m);
+  assert.match(sign, /github\.event_name == 'issue_comment' &&/);
+  // What a contributor writes reaches a script only through the environment.
+  for (const job of [check, sign]) assert.doesNotMatch(job.slice(job.indexOf("run: |")), /\$\{\{/);
   assert.deepEqual(cla.match(/^\s*- uses: .*$/gm).map((line) => line.trim().split("@")[0]), ["- uses: contributor-assistant/github-action"]);
   assert.match(cla, /contributor-assistant\/github-action@[0-9a-f]{40} # v/);
   assert.match(cla, /^ {6}contents: write # commit signatures to the cla-signatures branch$/m);
